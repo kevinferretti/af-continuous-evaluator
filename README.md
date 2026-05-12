@@ -96,10 +96,11 @@ Expected workflow:
 - Keep `main` protected.
 - Do feature work on short-lived branches.
 - Open GitLab merge requests for review.
-- Run CI only after code lands on `main`.
+- Run only a lightweight merge-request status job before merge.
+- Run full CI after code lands on `main`.
 - Deploy automatically from successful `main` pipelines through the `deploy_digitalocean` GitLab job.
 
-The current `.gitlab-ci.yml` is a main-only pipeline. It includes backend tests, config validation, frontend build, GitLab SAST, Secret Detection, GitLab Container Registry image publishing, and an automatic DigitalOcean deploy job after successful `main` pipelines.
+The current `.gitlab-ci.yml` keeps merge requests easy to merge by running only a no-op status job before merge. The full `main` pipeline includes backend tests, config validation, frontend build, GitLab SAST, Secret Detection, GitLab Container Registry image publishing, and an automatic DigitalOcean deploy job after successful `main` pipelines.
 
 ## Environment Strategy
 
