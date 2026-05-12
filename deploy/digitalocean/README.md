@@ -61,7 +61,7 @@ Use values without spaces or shell metacharacters for the required passwords/sal
 ## Deploy
 
 1. Merge the deployment branch into `main`.
-2. Wait for the `main` pipeline to build and publish:
+2. Wait for the main-only pipeline to test, build, scan, and publish:
    - `agentforge-api`
    - `agentforge-web`
 3. The `deploy_digitalocean` job runs automatically after tests, builds, scans, and image publishing succeed.

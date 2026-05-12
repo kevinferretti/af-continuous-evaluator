@@ -96,10 +96,10 @@ Expected workflow:
 - Keep `main` protected.
 - Do feature work on short-lived branches.
 - Open GitLab merge requests for review.
-- Run CI on merge requests.
+- Run CI only after code lands on `main`.
 - Deploy automatically from successful `main` pipelines through the `deploy_digitalocean` GitLab job.
 
-The current `.gitlab-ci.yml` includes backend tests, config validation, frontend build, Docker image checks, GitLab SAST, Secret Detection, GitLab Container Registry image publishing on `main`, and an automatic DigitalOcean deploy job on successful `main` pipelines.
+The current `.gitlab-ci.yml` is a main-only pipeline. It includes backend tests, config validation, frontend build, GitLab SAST, Secret Detection, GitLab Container Registry image publishing, and an automatic DigitalOcean deploy job after successful `main` pipelines.
 
 ## Environment Strategy
 
@@ -184,7 +184,7 @@ Required one-time user setup:
 
 - Create a DigitalOcean Droplet, preferably from the Docker Marketplace image.
 - Add GitLab CI/CD variables for the Droplet IP, SSH private key, database password, operator password, and auth salt.
-- Merge to `main`; the pipeline deploys automatically after tests, builds, scans, and image publishing succeed.
+- Merge to `main`; the main pipeline deploys automatically after tests, builds, scans, and image publishing succeed.
 
 The deployed operator console URL is:
 

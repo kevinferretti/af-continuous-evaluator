@@ -10,6 +10,12 @@ stages:
 - build
 - secret-detection
 - deploy
+
+workflow:
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  - when: never
+
 sast:
   stage: test
 include:
@@ -47,26 +53,6 @@ frontend_build:
   - cd frontend
   - npm ci
   - npm run build
-
-docker_build_check:
-  stage: build
-  image:
-    name: gcr.io/kaniko-project/executor:v1.23.2-debug
-    entrypoint: [""]
-  rules:
-  - if: '$CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH'
-  script:
-  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" --destination agentforge-api:ci --no-push
-
-frontend_docker_build_check:
-  stage: build
-  image:
-    name: gcr.io/kaniko-project/executor:v1.23.2-debug
-    entrypoint: [""]
-  rules:
-  - if: '$CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH'
-  script:
-  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/frontend/Dockerfile" --destination agentforge-web:ci --no-push
 
 publish_api_image:
   stage: build
