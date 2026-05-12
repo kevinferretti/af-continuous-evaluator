@@ -100,7 +100,6 @@ deploy_digitalocean:
   - publish_web_image
   rules:
   - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-    when: manual
   environment:
     name: digitalocean
     url: http://$DIGITALOCEAN_HOST

@@ -39,7 +39,7 @@ AgentForge is planned as a separate deployment from OpenEMR with:
 - Playwright for browser-required target runs.
 - Versioned eval, rubric, model, attack, mutation, target, environment, and campaign config files.
 - GitLab merge request payload generation for approved regression evals.
-- GitLab CI/CD validation, security scan scaffolding, image publishing, and manual DigitalOcean deployment.
+- GitLab CI/CD validation, security scan scaffolding, image publishing, and automatic DigitalOcean deployment from `main`.
 - Frontend product direction defined in the `ARCHITECTURE.md` Operator Console section.
 
 ## MVP Deliverables
@@ -97,9 +97,9 @@ Expected workflow:
 - Do feature work on short-lived branches.
 - Open GitLab merge requests for review.
 - Run CI on merge requests.
-- Deploy only from merges to `main` through the manual `deploy_digitalocean` GitLab job.
+- Deploy automatically from successful `main` pipelines through the `deploy_digitalocean` GitLab job.
 
-The current `.gitlab-ci.yml` includes backend tests, config validation, frontend build, Docker image checks, GitLab SAST, Secret Detection, GitLab Container Registry image publishing on `main`, and a manual DigitalOcean deploy job.
+The current `.gitlab-ci.yml` includes backend tests, config validation, frontend build, Docker image checks, GitLab SAST, Secret Detection, GitLab Container Registry image publishing on `main`, and an automatic DigitalOcean deploy job on successful `main` pipelines.
 
 ## Environment Strategy
 
@@ -184,7 +184,7 @@ Required one-time user setup:
 
 - Create a DigitalOcean Droplet, preferably from the Docker Marketplace image.
 - Add GitLab CI/CD variables for the Droplet IP, SSH private key, database password, operator password, and auth salt.
-- Merge to `main`, then manually run the `deploy_digitalocean` GitLab job.
+- Merge to `main`; the pipeline deploys automatically after tests, builds, scans, and image publishing succeed.
 
 The deployed operator console URL is:
 

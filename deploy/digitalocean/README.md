@@ -64,7 +64,7 @@ Use values without spaces or shell metacharacters for the required passwords/sal
 2. Wait for the `main` pipeline to build and publish:
    - `agentforge-api`
    - `agentforge-web`
-3. Manually run the `deploy_digitalocean` job.
+3. The `deploy_digitalocean` job runs automatically after tests, builds, scans, and image publishing succeed.
 4. Check:
 
 ```bash
