@@ -1,0 +1,36 @@
+services:
+  agentforge-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: agentforge
+      POSTGRES_USER: agentforge
+      POSTGRES_PASSWORD: agentforge
+    ports:
+      - "5432:5432"
+    volumes:
+      - agentforge-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentforge -d agentforge"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  agentforge-api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      AGENTFORGE_ENV: local
+      DATABASE_URL: postgresql+psycopg://agentforge:agentforge@agentforge-postgres:5432/agentforge
+      ARTIFACT_ROOT: /var/lib/agentforge/artifacts
+    ports:
+      - "8000:8000"
+    volumes:
+      - agentforge-artifacts:/var/lib/agentforge/artifacts
+    depends_on:
+      agentforge-postgres:
+        condition: service_healthy
+
+volumes:
+  agentforge-postgres:
+  agentforge-artifacts:

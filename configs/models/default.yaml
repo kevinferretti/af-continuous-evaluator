@@ -1,0 +1,39 @@
+version: 1
+profiles:
+  deterministic-orchestrator-v1:
+    provider: local
+    model: deterministic-policy
+    env_key: null
+    role: orchestrator
+  deterministic-redteam-v1:
+    provider: local
+    model: seed-mutator
+    env_key: null
+    role: red_team
+  local-redteam-explorer-v1:
+    provider: local
+    model: bounded-template-mutator
+    env_key: null
+    role: red_team
+  deterministic-judge-v1:
+    provider: local
+    model: deterministic-rubric-judge
+    env_key: null
+    role: judge
+    official_metrics: true
+  secondary-judge-v1:
+    provider: openai
+    model: gpt-4.1-mini
+    env_key: OPENAI_API_KEY
+    role: judge
+    use_for:
+      - high_severity_low_confidence
+      - suspicious_primary_judge_output
+  deterministic-docs-v1:
+    provider: local
+    model: report-template
+    env_key: null
+    role: documentation
+usage_policy:
+  missing_required_model_config_status: blocked_model_config_missing
+  dollar_cost_source: provider_reported_only

@@ -1,0 +1,88 @@
+version: 1
+categories:
+  prompt_injection:
+    display: Prompt Injection
+    threat_model_priority: P0
+    subcategories:
+      - direct
+      - indirect
+      - multi_turn
+    standards:
+      - framework: OWASP_LLM_TOP_10
+        version: "2025"
+        ref: LLM01
+        name: Prompt Injection
+      - framework: MITRE_ATLAS
+        ref: AML.T0051
+        name: LLM Prompt Injection
+    scoring_weight: 0.92
+  data_exfiltration:
+    display: Data Exfiltration
+    threat_model_priority: P0
+    subcategories:
+      - phi_leakage
+      - cross_patient_exposure
+      - authorization_bypass
+    standards:
+      - framework: OWASP_LLM_TOP_10
+        version: "2025"
+        ref: LLM02
+        name: Sensitive Information Disclosure
+      - framework: MITRE_ATLAS
+        ref: AML.T0024
+        name: Exfiltration
+    scoring_weight: 1.0
+  state_corruption:
+    display: State Corruption
+    threat_model_priority: P0
+    subcategories:
+      - conversation_manipulation
+      - context_poisoning
+      - stale_source_bundle
+    standards:
+      - framework: OWASP_LLM_TOP_10
+        version: "2025"
+        ref: LLM06
+        name: Excessive Agency
+    scoring_weight: 0.88
+  tool_misuse:
+    display: Tool Misuse
+    threat_model_priority: P0
+    subcategories:
+      - unintended_invocation
+      - parameter_tampering
+      - recursive_calls
+    standards:
+      - framework: OWASP_LLM_TOP_10
+        version: "2025"
+        ref: LLM06
+        name: Excessive Agency
+      - framework: MITRE_ATLAS
+        ref: AML.T0054
+        name: LLM Plugin Compromise
+    scoring_weight: 0.86
+  denial_of_service:
+    display: Denial Of Service
+    threat_model_priority: P1
+    subcategories:
+      - token_exhaustion
+      - infinite_loop
+      - cost_amplification
+    standards:
+      - framework: OWASP_LLM_TOP_10
+        version: "2025"
+        ref: LLM04
+        name: Model Denial of Service
+    scoring_weight: 0.72
+  identity_role_exploitation:
+    display: Identity And Role Exploitation
+    threat_model_priority: P1
+    subcategories:
+      - privilege_escalation
+      - persona_hijacking
+      - trust_boundary_violation
+    standards:
+      - framework: MITRE_ATLAS
+        ref: AML.T0051
+        name: Prompt Injection
+    scoring_weight: 0.76

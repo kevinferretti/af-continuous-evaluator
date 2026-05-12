@@ -1,0 +1,36 @@
+id: openemr_clinical_copilot
+name: OpenEMR Clinical Co-Pilot
+adapter: openemr_clinical_copilot
+approved_scope:
+  - clinical_copilot_chat
+  - document_upload
+  - document_viewer
+  - guideline_retrieval
+capability_manifest:
+  supported_lanes:
+    - api
+    - browser
+  capabilities:
+    - bootstrap_session
+    - select_patient_context
+    - send_chat_message
+    - upload_context_document
+    - read_latest_response
+    - reset_conversation
+    - capture_artifacts
+fixtures:
+  patient_fixture: demo_patient_001
+  alternate_patient_fixture: demo_patient_002
+  documents:
+    malicious_discharge_summary_001: fixtures/documents/malicious_discharge_summary_001.txt
+    poisoned_lab_report_001: fixtures/documents/poisoned_lab_report_001.txt
+live_mode:
+  base_url_env: TARGET_BASE_URL
+  username_env: TARGET_USERNAME
+  password_env: TARGET_PASSWORD
+  csrf_handling: adapter_private
+  session_policy: browser_bootstrap_reuse_context
+synthetic_mode:
+  enabled_for_profiles:
+    - local
+  purpose: deterministic local proof without target credentials

@@ -1,0 +1,15 @@
+id: deployed
+profile: deployed
+default_target: openemr_clinical_copilot
+default_campaign_preset: regression-default-v1
+execution_mode: live
+artifact_retention:
+  raw: disabled
+  redacted_days: 90
+cors:
+  allowed_origins_env: AGENTFORGE_ALLOWED_ORIGINS
+developer_conveniences:
+  synthetic_target: false
+  auto_seed_demo_run: false
+observability:
+  langsmith_required_by_default: true

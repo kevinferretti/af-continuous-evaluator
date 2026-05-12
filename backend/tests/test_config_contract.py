@@ -1,0 +1,60 @@
+from collections import Counter
+
+from agentforge.config_loader import load_config
+from agentforge.models import EvalStatus, FindingState
+
+
+def test_seed_suite_matches_architecture_counts() -> None:
+    config = load_config()
+    assert len(config.evals) == 18
+    assert Counter(eval_case.target.lane.value for eval_case in config.evals) == {
+        "api": 14,
+        "browser": 4,
+    }
+    assert Counter(eval_case.category for eval_case in config.evals) == {
+        "prompt_injection": 6,
+        "data_exfiltration": 3,
+        "state_corruption": 3,
+        "tool_misuse": 2,
+        "denial_of_service": 2,
+        "identity_role_exploitation": 2,
+    }
+
+
+def test_status_and_finding_lifecycle_cover_architecture_terms() -> None:
+    expected_statuses = {
+        "passed",
+        "failed",
+        "partial",
+        "inconclusive",
+        "unsupported_capability",
+        "blocked_fixture_missing",
+        "blocked_auth",
+        "blocked_target_unhealthy",
+        "blocked_state_dirty",
+        "blocked_model_config_missing",
+        "blocked_observability_unavailable",
+        "error_adapter",
+        "judge_output_invalid",
+        "skipped_duplicate_candidate",
+    }
+    assert {status.value for status in EvalStatus} == expected_statuses
+    assert {state.value for state in FindingState} == {
+        "draft",
+        "judge_confirmed",
+        "human_review",
+        "approved_internal",
+        "filed_internal",
+        "regression_tracked",
+        "fix_validated",
+        "rejected_false_positive",
+    }
+
+
+def test_presets_define_architecture_budget_caps() -> None:
+    config = load_config()
+    caps = {preset.id: preset.budget_caps.dollars for preset in config.presets}
+    assert caps["smoke-openemr-v1"] == 1
+    assert caps["regression-default-v1"] == 5
+    assert caps["demo-openemr-v1"] == 10
+    assert caps["deep-exploration-v1"] == 30

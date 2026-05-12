@@ -6,7 +6,18 @@ The platform is designed to continuously discover, evaluate, document, and regre
 
 ## Current Status
 
-This repository is in project initialization. The architecture, threat model, user model, and assignment requirements are documented, but the runnable application scaffold has not landed yet.
+The runnable AgentForge v1 scaffold has landed. It implements the `ARCHITECTURE.md` boundaries as a local, testable vertical slice:
+
+- FastAPI backend with typed campaign, eval, finding, report, regression, artifact, and cost models.
+- Deterministic Orchestrator, Red Team, Judge, and Documentation agent roles.
+- Deterministic Target Runner, OpenEMR Clinical Co-Pilot adapter contract, redactor, artifact hashing, stop policy, and dedupe.
+- Versioned configs for environments, targets, campaign presets, model profiles, attack registry, mutation strategies, and judge rubrics.
+- Initial `evals/` seed suite with 18 Clinical Co-Pilot evals across the required categories, including 14 API-lane and 4 browser-lane cases.
+- React/TypeScript operator console with Campaigns, Run Detail, Findings Review, Regression Suite, Reports, and Settings screens.
+- Postgres-oriented SQLAlchemy models plus Alembic migration scaffolding.
+- GitLab CI jobs for backend tests, config validation, frontend build, Docker build check, SAST, and secret detection.
+
+Local execution defaults to a deterministic synthetic target mode so the architecture can be exercised without target credentials. Deployed/live mode is still represented by the OpenEMR adapter contract and blocks when required target credentials or observability settings are missing.
 
 Current source-of-truth docs:
 
@@ -15,20 +26,20 @@ Current source-of-truth docs:
 - [THREAT_MODEL.md](./THREAT_MODEL.md): Clinical Co-Pilot adversarial threat model.
 - [USERS.md](./USERS.md): Product users, workflows, and automation rationale.
 
-## Planned System
+## Implemented System
 
 AgentForge is planned as a separate deployment from OpenEMR with:
 
-- FastAPI backend for campaign, eval, finding, and settings APIs.
-- LangGraph-based multi-agent coordination.
+- FastAPI backend for campaign, eval, finding, report, regression, and settings APIs.
+- LangGraph-compatible campaign graph skeleton plus deterministic Python policy services for assertable v1 transitions.
 - Distinct Orchestrator, Red Team, Judge, and Documentation agents.
 - Target Runner and adapter layer for bounded API and browser execution.
 - React and TypeScript operator console.
 - Postgres plus Alembic for durable state and migrations.
 - Playwright for browser-required target runs.
-- Versioned eval, prompt, rubric, model, and campaign config files.
-- GitLab merge request workflow for approved regression evals.
-- GitLab CI/CD for validation, security scans, and eventual deployment.
+- Versioned eval, rubric, model, attack, mutation, target, environment, and campaign config files.
+- GitLab merge request payload generation for approved regression evals.
+- GitLab CI/CD validation and security scan scaffolding.
 - Frontend product direction defined in the `ARCHITECTURE.md` Operator Console section.
 
 ## MVP Deliverables
@@ -74,7 +85,7 @@ The intended layout is:
 `-- scripts/
 ```
 
-Only the documentation files exist at initialization time. Application directories should be added as implementation begins.
+The implementation now follows this layout.
 
 ## Branching and CI
 
@@ -125,15 +136,43 @@ Local development should use `.env`, Docker Compose Postgres, local API/frontend
 
 ## Local Development
 
-Runnable setup commands are not available yet because the application scaffold has not been created. Once implementation starts, this section should include:
+Backend setup and checks:
 
-- Python version and backend environment setup.
-- Node package manager and frontend setup.
-- Postgres and Docker Compose startup.
-- Alembic migration commands.
-- Playwright browser installation.
-- Required environment variables.
-- Test, lint, type-check, and eval validation commands.
+```bash
+uv sync --group dev
+export PYTHONPATH=backend
+uv run python scripts/validate_configs.py
+uv run pytest
+uv run uvicorn agentforge.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Frontend setup:
+
+```bash
+cd frontend
+npm install
+npm run build
+npm run dev
+```
+
+Open the operator console at `http://127.0.0.1:5173`. The Vite dev server proxies `/api` to the FastAPI backend on port `8000`.
+
+For local development, the shared operator password defaults to `agentforge-local` when `AGENTFORGE_OPERATOR_PASSWORD` is unset. Set `AGENTFORGE_OPERATOR_PASSWORD` and `AGENTFORGE_AUTH_SALT` in deployed environments.
+
+Synthetic smoke run:
+
+```bash
+export PYTHONPATH=backend
+uv run python scripts/run_smoke_campaign.py
+```
+
+Postgres is available through Docker Compose:
+
+```bash
+docker compose up agentforge-postgres
+export DATABASE_URL=postgresql+psycopg://agentforge:agentforge@localhost:5432/agentforge
+uv run alembic upgrade head
+```
 
 ## Required Configuration
 
