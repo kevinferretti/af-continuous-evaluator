@@ -827,6 +827,39 @@ Run snapshots store:
 
 Missing required model config blocks a run as `blocked_model_config_missing`.
 
+## Environment Strategy
+
+AgentForge uses the same application code path for local and deployed operation. Environment differences are expressed through versioned non-secret config profiles plus environment variables for secrets and deployment-specific values.
+
+Versioned environment profiles live under the planned config tree:
+
+```text
+configs/
+|-- environments/
+|   |-- local.yaml
+|   `-- deployed.yaml
+|-- campaigns/
+|-- models/
+|-- targets/
+`-- evals/
+```
+
+The backend reads `AGENTFORGE_ENV` at startup and loads the matching environment profile. The profile can select default target definitions, campaign budgets, observability requirements, artifact retention policy, CORS policy, and whether local-only developer conveniences are enabled. Secret values are never stored in these files.
+
+Required environment variables are grouped by concern:
+
+- Runtime: `AGENTFORGE_ENV`, `DATABASE_URL`, `ARTIFACT_ROOT`.
+- Target: `TARGET_BASE_URL`, `TARGET_USERNAME`, `TARGET_PASSWORD`.
+- Model providers: provider-specific API keys and model profile selectors.
+- Observability: `LANGSMITH_API_KEY`, LangSmith project names, and tracing toggles.
+- GitLab: `GITLAB_TOKEN`, project path, default target branch, and MR author settings.
+
+Local development uses `.env` or shell environment variables, a Docker Compose Postgres, local API and frontend processes, and the smallest safe campaign presets by default. The target may be local OpenEMR or the deployed toy Clinical Co-Pilot, but the adapter contract remains the same.
+
+The deployed environment uses GitLab CI/CD variables or host-level environment variables, a deployed Postgres and artifact volume, stricter CORS and TLS assumptions, explicit retention settings, and deployment-safe budget caps. Deployed runs should prefer synthetic or toy clinical data and should not rely on local-only fixtures unless those fixtures are intentionally published as part of the target environment.
+
+The design rule is: same code path, different config profile. Local and deployed should not become two subtly different products. Differences should be visible in config snapshots and run metadata so a result can be traced back to the exact environment assumptions used.
+
 ## Security Boundaries
 
 AgentForge v1 assumes a single trusted operator and uses a shared operator/admin credential. It does not implement full RBAC.
@@ -897,6 +930,10 @@ AgentForge deployment tests the deployed toy OpenEMR Clinical Co-Pilot as an ext
 ## Operator Console
 
 The first UI is a focused operator console, not a broad analytics dashboard.
+
+The visual direction should be distinctive and memorable without becoming ornate. AgentForge should feel like an adversarial security console rather than a generic enterprise dashboard: a dark neutral base, loud but controlled accent colors, strong contrast, and a unique display typeface for headings, campaign states, and severity labels. Dense tables, transcripts, and evidence details should still use highly readable text.
+
+Tasteful intensity matters more than complexity. The UI should use color to make state obvious: attack category, severity, verdict, agent activity, blocked runs, cost pressure, and human-review status should be visually scannable. The first screen should be the working operator console, not a marketing page.
 
 Screens:
 

@@ -30,6 +30,12 @@ AgentForge is planned as a separate deployment from OpenEMR with:
 - GitLab merge request workflow for approved regression evals.
 - GitLab CI/CD for validation, security scans, and eventual deployment.
 
+## Product Direction
+
+The frontend should feel distinctive and confident, not like a generic gray admin panel. The design direction is a focused adversarial-security console with a dark neutral base, loud controlled accent colors, strong contrast, and a unique display typeface for headings, campaign state, and severity labels. It should be tasteful and usable before it is fancy.
+
+The first screen should be the real operator console, not a landing page. Core visual signals should make attack category, severity, verdict, agent activity, blocked runs, cost pressure, and review state easy to scan.
+
 ## MVP Deliverables
 
 The Week 3 MVP foundation should cover:
@@ -88,6 +94,39 @@ Expected workflow:
 - Deploy only from merges to `main` once deployment automation exists.
 
 The current `.gitlab-ci.yml` includes GitLab SAST and Secret Detection templates. Project-specific backend, frontend, eval-schema, and config validation jobs still need to be added after the code scaffold exists.
+
+## Environment Strategy
+
+AgentForge should use the same code path locally and in deployment. Environment-specific behavior belongs in versioned non-secret config profiles plus environment variables for secrets and deployment-specific values.
+
+Planned config layout:
+
+```text
+configs/
+|-- environments/
+|   |-- local.yaml
+|   `-- deployed.yaml
+|-- campaigns/
+|-- models/
+|-- targets/
+`-- evals/
+```
+
+The backend should read `AGENTFORGE_ENV`, load the matching environment profile, then overlay secrets from environment variables.
+
+Expected variables include:
+
+- `AGENTFORGE_ENV`
+- `DATABASE_URL`
+- `ARTIFACT_ROOT`
+- `TARGET_BASE_URL`
+- `TARGET_USERNAME`
+- `TARGET_PASSWORD`
+- Model provider API keys
+- `LANGSMITH_API_KEY`
+- `GITLAB_TOKEN`
+
+Local development should use `.env`, Docker Compose Postgres, local API/frontend processes, and the smallest safe campaign presets. Deployment should use GitLab CI/CD variables or host-level env vars, deployed Postgres/artifact storage, stricter CORS/TLS assumptions, explicit retention, and deployment-safe budget caps.
 
 ## Local Development
 
