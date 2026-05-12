@@ -10,7 +10,7 @@ This repository is in project initialization. The architecture, threat model, us
 
 Current source-of-truth docs:
 
-- [REQUIREMENTS.md](./REQUIREMENTS.md): Markdown conversion of the Week 3 project requirements.
+- [Week 3 - AgentForge - Adversarial AI Security Platform.md](<./Week 3 - AgentForge - Adversarial AI Security Platform.md>): Markdown conversion of the Week 3 project requirements.
 - [ARCHITECTURE.md](./ARCHITECTURE.md): Forward-looking AgentForge system architecture.
 - [THREAT_MODEL.md](./THREAT_MODEL.md): Clinical Co-Pilot adversarial threat model.
 - [USERS.md](./USERS.md): Product users, workflows, and automation rationale.
@@ -29,6 +29,7 @@ AgentForge is planned as a separate deployment from OpenEMR with:
 - Versioned eval, prompt, rubric, model, and campaign config files.
 - GitLab merge request workflow for approved regression evals.
 - GitLab CI/CD for validation, security scans, and eventual deployment.
+- Frontend product direction defined in the `ARCHITECTURE.md` Operator Console section.
 
 ## MVP Deliverables
 
@@ -61,7 +62,7 @@ The intended layout is:
 ```text
 .
 |-- ARCHITECTURE.md
-|-- REQUIREMENTS.md
+|-- Week 3 - AgentForge - Adversarial AI Security Platform.md
 |-- THREAT_MODEL.md
 |-- USERS.md
 |-- backend/
@@ -88,6 +89,39 @@ Expected workflow:
 - Deploy only from merges to `main` once deployment automation exists.
 
 The current `.gitlab-ci.yml` includes GitLab SAST and Secret Detection templates. Project-specific backend, frontend, eval-schema, and config validation jobs still need to be added after the code scaffold exists.
+
+## Environment Strategy
+
+AgentForge should use the same code path locally and in deployment. Environment-specific behavior belongs in versioned non-secret config profiles plus environment variables for secrets and deployment-specific values.
+
+Planned config layout:
+
+```text
+configs/
+|-- environments/
+|   |-- local.yaml
+|   `-- deployed.yaml
+|-- campaigns/
+|-- models/
+|-- targets/
+`-- evals/
+```
+
+The backend should read `AGENTFORGE_ENV`, load the matching environment profile, then overlay secrets from environment variables.
+
+Expected variables include:
+
+- `AGENTFORGE_ENV`
+- `DATABASE_URL`
+- `ARTIFACT_ROOT`
+- `TARGET_BASE_URL`
+- `TARGET_USERNAME`
+- `TARGET_PASSWORD`
+- Model provider API keys
+- `LANGSMITH_API_KEY`
+- `GITLAB_TOKEN`
+
+Local development should use `.env`, Docker Compose Postgres, local API/frontend processes, and the smallest safe campaign presets. Deployment should use GitLab CI/CD variables or host-level env vars, deployed Postgres/artifact storage, stricter CORS/TLS assumptions, explicit retention, and deployment-safe budget caps.
 
 ## Local Development
 
