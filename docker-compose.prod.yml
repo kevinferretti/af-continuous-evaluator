@@ -1,0 +1,73 @@
+services:
+  agentforge-postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agentforge}
+      POSTGRES_USER: ${POSTGRES_USER:-agentforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - agentforge-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agentforge} -d ${POSTGRES_DB:-agentforge}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - agentforge
+
+  agentforge-api:
+    image: ${CI_REGISTRY_IMAGE:?CI_REGISTRY_IMAGE is required}/agentforge-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      AGENTFORGE_ENV: ${AGENTFORGE_ENV:-deployed}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      ARTIFACT_ROOT: ${ARTIFACT_ROOT:-/var/lib/agentforge/artifacts}
+      AGENTFORGE_OPERATOR_PASSWORD: ${AGENTFORGE_OPERATOR_PASSWORD:?AGENTFORGE_OPERATOR_PASSWORD is required}
+      AGENTFORGE_AUTH_SALT: ${AGENTFORGE_AUTH_SALT:?AGENTFORGE_AUTH_SALT is required}
+      TARGET_BASE_URL: ${TARGET_BASE_URL:-}
+      TARGET_USERNAME: ${TARGET_USERNAME:-}
+      TARGET_PASSWORD: ${TARGET_PASSWORD:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-agentforge-deployed}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GITLAB_PROJECT_PATH: ${GITLAB_PROJECT_PATH:-}
+      GITLAB_DEFAULT_BRANCH: ${GITLAB_DEFAULT_BRANCH:-main}
+    volumes:
+      - agentforge-artifacts:/var/lib/agentforge/artifacts
+    depends_on:
+      agentforge-postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    networks:
+      - agentforge
+
+  agentforge-web:
+    image: ${CI_REGISTRY_IMAGE:?CI_REGISTRY_IMAGE is required}/agentforge-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      agentforge-api:
+        condition: service_healthy
+    networks:
+      - agentforge
+
+volumes:
+  agentforge-postgres:
+  agentforge-artifacts:
+
+networks:
+  agentforge:

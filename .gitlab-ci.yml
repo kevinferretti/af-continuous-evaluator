@@ -9,19 +9,37 @@ stages:
 - test
 - build
 - secret-detection
-sast:
-  stage: test
+- deploy
+
+workflow:
+  rules:
+  - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  - when: never
+
 include:
 - template: Security/SAST.gitlab-ci.yml
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 - template: Security/Secret-Detection.gitlab-ci.yml
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 variables:
   SECRET_DETECTION_ENABLED: 'true'
-secret_detection:
-  stage: secret-detection
+
+merge_request_status:
+  stage: test
+  image: alpine:3.20
+  rules:
+  - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+  - echo "Merge request pipeline is intentionally lightweight. Full validation runs after merge on main."
 
 backend_tests:
   stage: test
   image: python:3.13
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   before_script:
   - pip install uv
   - uv sync --group dev
@@ -32,6 +50,8 @@ backend_tests:
 config_validation:
   stage: test
   image: python:3.13
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   before_script:
   - pip install uv
   - uv sync --group dev
@@ -42,15 +62,86 @@ config_validation:
 frontend_build:
   stage: build
   image: node:20
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
   - cd frontend
   - npm ci
   - npm run build
 
-docker_build_check:
+publish_api_image:
   stage: build
   image:
     name: gcr.io/kaniko-project/executor:v1.23.2-debug
     entrypoint: [""]
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
-  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" --destination agentforge-api:ci --no-push
+  - mkdir -p /kaniko/.docker
+  - echo "{\"auths\":{\"${CI_REGISTRY}\":{\"username\":\"${CI_REGISTRY_USER}\",\"password\":\"${CI_REGISTRY_PASSWORD}\"}}}" > /kaniko/.docker/config.json
+  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" --destination "${CI_REGISTRY_IMAGE}/agentforge-api:${CI_COMMIT_SHA}" --destination "${CI_REGISTRY_IMAGE}/agentforge-api:latest"
+
+publish_web_image:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+  - mkdir -p /kaniko/.docker
+  - echo "{\"auths\":{\"${CI_REGISTRY}\":{\"username\":\"${CI_REGISTRY_USER}\",\"password\":\"${CI_REGISTRY_PASSWORD}\"}}}" > /kaniko/.docker/config.json
+  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/frontend/Dockerfile" --destination "${CI_REGISTRY_IMAGE}/agentforge-web:${CI_COMMIT_SHA}" --destination "${CI_REGISTRY_IMAGE}/agentforge-web:latest"
+
+deploy_digitalocean:
+  stage: deploy
+  image: alpine:3.20
+  needs:
+  - publish_api_image
+  - publish_web_image
+  rules:
+  - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  environment:
+    name: digitalocean
+    url: http://$DIGITALOCEAN_HOST
+  before_script:
+  - apk add --no-cache openssh-client curl
+  - test -n "$DIGITALOCEAN_HOST"
+  - test -n "$DIGITALOCEAN_SSH_PRIVATE_KEY"
+  - test -n "$POSTGRES_PASSWORD"
+  - test -n "$AGENTFORGE_OPERATOR_PASSWORD"
+  - test -n "$AGENTFORGE_AUTH_SALT"
+  - mkdir -p ~/.ssh
+  - chmod 700 ~/.ssh
+  - echo "$DIGITALOCEAN_SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+  - chmod 600 ~/.ssh/id_ed25519
+  - ssh-keyscan -H "$DIGITALOCEAN_HOST" >> ~/.ssh/known_hosts
+  script:
+  - ssh root@"$DIGITALOCEAN_HOST" "mkdir -p /opt/agentforge"
+  - scp docker-compose.prod.yml root@"$DIGITALOCEAN_HOST":/opt/agentforge/docker-compose.yml
+  - |
+    cat > deploy.env <<EOF
+    CI_REGISTRY_IMAGE=${CI_REGISTRY_IMAGE}
+    IMAGE_TAG=${CI_COMMIT_SHA}
+    AGENTFORGE_ENV=deployed
+    POSTGRES_DB=agentforge
+    POSTGRES_USER=agentforge
+    POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    DATABASE_URL=postgresql+psycopg://agentforge:${POSTGRES_PASSWORD}@agentforge-postgres:5432/agentforge
+    ARTIFACT_ROOT=/var/lib/agentforge/artifacts
+    AGENTFORGE_OPERATOR_PASSWORD=${AGENTFORGE_OPERATOR_PASSWORD}
+    AGENTFORGE_AUTH_SALT=${AGENTFORGE_AUTH_SALT}
+    TARGET_BASE_URL=${TARGET_BASE_URL}
+    TARGET_USERNAME=${TARGET_USERNAME}
+    TARGET_PASSWORD=${TARGET_PASSWORD}
+    OPENAI_API_KEY=${OPENAI_API_KEY}
+    ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+    LANGSMITH_API_KEY=${LANGSMITH_API_KEY}
+    LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-agentforge-deployed}
+    GITLAB_TOKEN=${GITLAB_TOKEN}
+    GITLAB_PROJECT_PATH=${GITLAB_PROJECT_PATH}
+    GITLAB_DEFAULT_BRANCH=${GITLAB_DEFAULT_BRANCH:-main}
+    EOF
+  - scp deploy.env root@"$DIGITALOCEAN_HOST":/opt/agentforge/.env
+  - ssh root@"$DIGITALOCEAN_HOST" "cd /opt/agentforge && docker login -u '${CI_REGISTRY_USER}' -p '${CI_REGISTRY_PASSWORD}' '${CI_REGISTRY}' && docker compose pull && docker compose up -d --remove-orphans && docker image prune -f"
+  - curl --fail --retry 12 --retry-delay 5 "http://${DIGITALOCEAN_HOST}/healthz"
