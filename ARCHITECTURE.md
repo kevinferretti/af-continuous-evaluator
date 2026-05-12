@@ -931,6 +931,8 @@ AgentForge deployment tests the deployed toy OpenEMR Clinical Co-Pilot as an ext
 
 The first UI is a focused operator console, not a broad analytics dashboard.
 
+This section is the source of truth for the initial frontend product and visual direction.
+
 The visual direction should be distinctive and memorable without becoming ornate. AgentForge should feel like an adversarial security console rather than a generic enterprise dashboard: a dark neutral base, loud but controlled accent colors, strong contrast, and a unique display typeface for headings, campaign states, and severity labels. Dense tables, transcripts, and evidence details should still use highly readable text.
 
 Tasteful intensity matters more than complexity. The UI should use color to make state obvious: attack category, severity, verdict, agent activity, blocked runs, cost pressure, and human-review status should be visually scannable. The first screen should be the working operator console, not a marketing page.

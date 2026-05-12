@@ -29,12 +29,7 @@ AgentForge is planned as a separate deployment from OpenEMR with:
 - Versioned eval, prompt, rubric, model, and campaign config files.
 - GitLab merge request workflow for approved regression evals.
 - GitLab CI/CD for validation, security scans, and eventual deployment.
-
-## Product Direction
-
-The frontend should feel distinctive and confident, not like a generic gray admin panel. The design direction is a focused adversarial-security console with a dark neutral base, loud controlled accent colors, strong contrast, and a unique display typeface for headings, campaign state, and severity labels. It should be tasteful and usable before it is fancy.
-
-The first screen should be the real operator console, not a landing page. Core visual signals should make attack category, severity, verdict, agent activity, blocked runs, cost pressure, and review state easy to scan.
+- Frontend product direction defined in the `ARCHITECTURE.md` Operator Console section.
 
 ## MVP Deliverables
 
