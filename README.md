@@ -10,7 +10,7 @@ This repository is in project initialization. The architecture, threat model, us
 
 Current source-of-truth docs:
 
-- [REQUIREMENTS.md](./REQUIREMENTS.md): Markdown conversion of the Week 3 project requirements.
+- [Week 3 - AgentForge - Adversarial AI Security Platform.md](<./Week 3 - AgentForge - Adversarial AI Security Platform.md>): Markdown conversion of the Week 3 project requirements.
 - [ARCHITECTURE.md](./ARCHITECTURE.md): Forward-looking AgentForge system architecture.
 - [THREAT_MODEL.md](./THREAT_MODEL.md): Clinical Co-Pilot adversarial threat model.
 - [USERS.md](./USERS.md): Product users, workflows, and automation rationale.
@@ -62,7 +62,7 @@ The intended layout is:
 ```text
 .
 |-- ARCHITECTURE.md
-|-- REQUIREMENTS.md
+|-- Week 3 - AgentForge - Adversarial AI Security Platform.md
 |-- THREAT_MODEL.md
 |-- USERS.md
 |-- backend/
