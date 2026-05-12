@@ -2,7 +2,10 @@ from agentforge.main import app, get_service, get_store
 from fastapi.testclient import TestClient
 
 
-def test_api_operator_console_and_campaign_start() -> None:
+def test_api_operator_console_and_campaign_start(monkeypatch) -> None:
+    monkeypatch.setenv("AGENTFORGE_ENV", "local")
+    monkeypatch.delenv("AGENTFORGE_OPERATOR_PASSWORD", raising=False)
+    monkeypatch.delenv("AGENTFORGE_AUTH_SALT", raising=False)
     get_service.cache_clear()
     get_store.cache_clear()
     client = TestClient(app)
