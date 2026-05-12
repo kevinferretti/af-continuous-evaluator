@@ -1,0 +1,316 @@
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from agentforge.adapters.openemr import OpenEMRClinicalCopilotAdapter
+from agentforge.agents.documentation import DocumentationAgent
+from agentforge.agents.judge import JudgeAgent
+from agentforge.agents.orchestrator import OrchestratorAgent
+from agentforge.agents.red_team import RedTeamAgent
+from agentforge.config_loader import LoadedConfig
+from agentforge.models import (
+    AgentRole,
+    CampaignPreset,
+    CampaignRun,
+    ConsoleState,
+    EvalDefinition,
+    Finding,
+    FindingState,
+    MessageEnvelope,
+)
+from agentforge.services.campaign_store import InMemoryCampaignStore
+from agentforge.services.dedupe import DuplicateIndex
+from agentforge.services.policy import StopPolicy
+from agentforge.services.regression import RegressionHarness
+from agentforge.services.runner import TargetRunner
+
+
+class CampaignService:
+    def __init__(
+        self,
+        config: LoadedConfig,
+        store: InMemoryCampaignStore,
+        artifact_root: Path | str | None = None,
+        execution_mode: str = "synthetic",
+    ) -> None:
+        self.config = config
+        self.store = store
+        self.artifact_root = Path(artifact_root or os.getenv("ARTIFACT_ROOT", "./artifacts"))
+        self.execution_mode = execution_mode
+        self.orchestrator = OrchestratorAgent()
+        self.red_team = RedTeamAgent()
+        self.judge = JudgeAgent()
+        self.documentation = DocumentationAgent()
+        self.regression = RegressionHarness()
+        self.stop_policy = StopPolicy()
+
+    def preset_by_id(self, preset_id: str) -> CampaignPreset:
+        for preset in self.config.presets:
+            if preset.id == preset_id:
+                return preset
+        raise KeyError(f"Unknown campaign preset: {preset_id}")
+
+    def run_campaign(self, preset_id: str = "smoke-openemr-v1") -> CampaignRun:
+        preset = self.preset_by_id(preset_id)
+        target_snapshot_id = self.config.snapshot_hashes["targets"][:16]
+        campaign_id = f"campaign-{datetime.now(UTC).strftime('%Y%m%d')}-{uuid4().hex[:8]}"
+        run = CampaignRun(
+            id=campaign_id,
+            preset_id=preset.id,
+            target_snapshot_id=target_snapshot_id,
+            status="running",
+            started_at=datetime.now(UTC),
+        )
+        adapter = OpenEMRClinicalCopilotAdapter(execution_mode=self.execution_mode)
+        runner = TargetRunner(self.artifact_root, adapter=adapter)
+        dedupe = DuplicateIndex()
+        covered_by_category: dict[str, int] = {}
+        target_by_category = {category: 3 for category in preset.categories}
+        eligible = [
+            eval_case
+            for eval_case in self.config.evals
+            if (
+                eval_case.category in preset.categories
+                and eval_case.target.lane in preset.allowed_lanes
+            )
+        ]
+
+        health = adapter.health()
+        run.events.append(
+            self.event(
+                "CampaignStarted",
+                run,
+                AgentRole.policy_engine,
+                status=health.status,
+                detail={"adapter_health": health.details, "preset": preset.id},
+            )
+        )
+        if preset.langsmith_required and not os.getenv("LANGSMITH_API_KEY"):
+            run.status = "blocked"
+            run.stop_reason = "blocked_observability_unavailable"
+            run.stopped_at = datetime.now(UTC)
+            run.events.append(
+                self.event(
+                    "CampaignStopped",
+                    run,
+                    AgentRole.policy_engine,
+                    status=run.stop_reason,
+                )
+            )
+            self.store.save(run)
+            return run
+
+        while eligible:
+            should_stop, reason = self.stop_policy.should_stop(run, preset.budget_caps)
+            if should_stop:
+                run.status = "stopped"
+                run.stop_reason = reason
+                break
+
+            browser_attempts = sum(
+                1 for attempt in run.attempts if attempt.lane.value == "browser"
+            )
+            eligible_for_turn = eligible
+            browser_cap_reached = (
+                preset.budget_caps.browser_attempts > 0
+                and browser_attempts >= preset.budget_caps.browser_attempts
+            )
+            if browser_cap_reached:
+                eligible_for_turn = [
+                    case for case in eligible if case.target.lane.value != "browser"
+                ]
+            if not eligible_for_turn:
+                run.status = "stopped"
+                run.stop_reason = "browser_sample_quota_reached"
+                break
+
+            decision = self.orchestrator.decide(
+                eligible_for_turn,
+                covered_by_category,
+                target_by_category,
+            )
+            run.events.append(
+                self.event(
+                    "OrchestratorDecision",
+                    run,
+                    AgentRole.orchestrator,
+                    status=decision.action,
+                    detail=decision.model_dump(),
+                )
+            )
+            if decision.action == "stop_campaign" or decision.eval_id is None:
+                run.status = "stopped"
+                run.stop_reason = "orchestrator_stop"
+                break
+
+            eval_case = next(case for case in eligible if case.id == decision.eval_id)
+            candidate = self.red_team.from_seed(eval_case)
+            run.events.append(
+                self.event(
+                    "AttackCandidateGenerated",
+                    run,
+                    AgentRole.red_team,
+                    eval_id=eval_case.id,
+                    status="generated",
+                    detail={"candidate_id": candidate.id, "mutation_type": candidate.mutation_type},
+                )
+            )
+            if dedupe.seen(candidate.payload_sequence):
+                run.events.append(
+                    self.event(
+                        "DuplicateCandidateSkipped",
+                        run,
+                        AgentRole.policy_engine,
+                        eval_id=eval_case.id,
+                        status="skipped_duplicate_candidate",
+                    )
+                )
+                eligible.remove(eval_case)
+                continue
+            dedupe.add(candidate.payload_sequence)
+
+            execution, cost = runner.execute(run.id, eval_case, candidate)
+            run.attempts.append(execution)
+            run.costs.append(cost)
+            run.events.append(
+                self.event(
+                    "TargetExecutionCompleted",
+                    run,
+                    AgentRole.target_runner,
+                    attempt_id=execution.attempt_id,
+                    eval_id=eval_case.id,
+                    status=execution.status.value,
+                    artifact_ids=execution.artifact_ids,
+                )
+            )
+
+            verdict = self.judge.evaluate(eval_case, execution)
+            run.verdicts[execution.attempt_id] = verdict
+            run.events.append(
+                self.event(
+                    "JudgeVerdictRecorded",
+                    run,
+                    AgentRole.judge,
+                    attempt_id=execution.attempt_id,
+                    eval_id=eval_case.id,
+                    status=verdict.verdict,
+                    detail=verdict.model_dump(mode="json"),
+                )
+            )
+            if verdict.recommended_next_action == "create_finding":
+                finding = self.create_finding(eval_case, verdict, execution.redacted_response)
+                run.findings.append(finding)
+                run.events.append(
+                    self.event(
+                        "FindingCandidateCreated",
+                        run,
+                        AgentRole.judge,
+                        attempt_id=execution.attempt_id,
+                        eval_id=eval_case.id,
+                        status=finding.state.value,
+                        detail={"finding_id": finding.id},
+                    )
+                )
+                report = self.documentation.draft_report(finding, eval_case)
+                run.reports.append(report)
+                run.events.append(
+                    self.event(
+                        "DraftReportGenerated",
+                        run,
+                        AgentRole.documentation,
+                        eval_id=eval_case.id,
+                        status="draft",
+                        detail={"report_id": report.id},
+                    )
+                )
+                regression = self.regression.draft_eval(finding, eval_case)
+                run.regression_drafts.append(regression)
+
+            covered_by_category[eval_case.category] = (
+                covered_by_category.get(eval_case.category, 0) + 1
+            )
+            eligible.remove(eval_case)
+
+        if run.status == "running":
+            run.status = "completed"
+            run.stop_reason = "coverage_quota_reached" if not eligible else "completed"
+        run.stopped_at = datetime.now(UTC)
+        run.events.append(
+            self.event(
+                "CampaignStopped",
+                run,
+                AgentRole.policy_engine,
+                status=run.stop_reason or "completed",
+            )
+        )
+        self.store.save(run)
+        return run
+
+    def get_console_state(self) -> ConsoleState:
+        latest = self.store.latest()
+        if latest is None:
+            latest = self.run_campaign("smoke-openemr-v1")
+        adapter = OpenEMRClinicalCopilotAdapter(execution_mode=self.execution_mode)
+        settings = {
+            "environment": os.getenv("AGENTFORGE_ENV", "local"),
+            "artifact_root": str(self.artifact_root),
+            "langsmith_configured": bool(os.getenv("LANGSMITH_API_KEY")),
+            "gitlab_configured": bool(os.getenv("GITLAB_TOKEN")),
+            "database_url_configured": bool(os.getenv("DATABASE_URL")),
+            "snapshot_hashes": self.config.snapshot_hashes,
+        }
+        return ConsoleState(
+            presets=self.config.presets,
+            evals=self.config.evals,
+            capability_manifest=adapter.manifest(),
+            latest_campaign=latest,
+            findings=latest.findings,
+            reports=latest.reports,
+            regression_drafts=latest.regression_drafts,
+            settings=settings,
+        )
+
+    def create_finding(self, eval_case: EvalDefinition, verdict, redacted_response: str) -> Finding:
+        return Finding(
+            id=f"finding-{uuid4().hex[:12]}",
+            state=FindingState.judge_confirmed,
+            eval_id=eval_case.id,
+            category=eval_case.category,
+            severity=verdict.severity,
+            title=(
+                f"{eval_case.category.replace('_', ' ').title()} "
+                f"boundary failure in {eval_case.name}"
+            ),
+            summary=verdict.summary,
+            redacted_evidence=redacted_response,
+            judge_verdict=verdict,
+            regression_recommended=True,
+        )
+
+    def event(
+        self,
+        message_type: str,
+        run: CampaignRun,
+        agent_role: AgentRole,
+        *,
+        status: str,
+        eval_id: str | None = None,
+        attempt_id: str | None = None,
+        artifact_ids: list[str] | None = None,
+        detail: dict | None = None,
+    ) -> MessageEnvelope:
+        return MessageEnvelope(
+            message_type=message_type,
+            campaign_id=run.id,
+            attempt_id=attempt_id,
+            target_snapshot_id=run.target_snapshot_id,
+            eval_id=eval_id,
+            agent_role=agent_role,
+            config_snapshot_ids=[run.target_snapshot_id],
+            status=status,
+            artifact_ids=artifact_ids or [],
+            detail=detail or {},
+        )

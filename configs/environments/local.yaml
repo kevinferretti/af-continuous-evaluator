@@ -1,0 +1,17 @@
+id: local
+profile: local
+default_target: openemr_clinical_copilot
+default_campaign_preset: smoke-openemr-v1
+execution_mode: synthetic
+artifact_retention:
+  raw: disabled
+  redacted_days: 30
+cors:
+  allowed_origins:
+    - http://localhost:5173
+    - http://127.0.0.1:5173
+developer_conveniences:
+  synthetic_target: true
+  auto_seed_demo_run: true
+observability:
+  langsmith_required_by_default: false

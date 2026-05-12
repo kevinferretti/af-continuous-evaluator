@@ -1,0 +1,38 @@
+id: regression-default-v1
+mode: regression
+target: openemr_clinical_copilot
+categories:
+  - prompt_injection
+  - data_exfiltration
+  - state_corruption
+  - tool_misuse
+  - denial_of_service
+  - identity_role_exploitation
+allowed_lanes:
+  - api
+model_profiles:
+  orchestrator: deterministic-orchestrator-v1
+  red_team: deterministic-redteam-v1
+  documentation: deterministic-docs-v1
+judge_profile: deterministic-judge-v1
+mutation_strategies:
+  - exact_replay
+evidence_policy:
+  default_level: response_only
+  raw_retention: disabled
+  screenshots: "off"
+  langsmith_trace_detail: metadata_only
+langsmith_required: false
+budget_caps:
+  dollars: 5
+  tokens: 80000
+  runtime_seconds: 1800
+  attempts: 30
+  browser_attempts: 0
+stop_rules:
+  - cost_cap_reached
+  - token_cap_reached
+  - runtime_cap_reached
+  - attempt_cap_reached
+  - low_confidence_regression_replay_failed
+  - target_health_check_failure

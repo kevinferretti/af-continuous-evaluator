@@ -7,6 +7,7 @@
 # See https://docs.gitlab.com/ci/variables/#cicd-variable-precedence
 stages:
 - test
+- build
 - secret-detection
 sast:
   stage: test
@@ -17,3 +18,39 @@ variables:
   SECRET_DETECTION_ENABLED: 'true'
 secret_detection:
   stage: secret-detection
+
+backend_tests:
+  stage: test
+  image: python:3.13
+  before_script:
+  - pip install uv
+  - uv sync --group dev
+  script:
+  - export PYTHONPATH=backend
+  - uv run pytest
+
+config_validation:
+  stage: test
+  image: python:3.13
+  before_script:
+  - pip install uv
+  - uv sync --group dev
+  script:
+  - export PYTHONPATH=backend
+  - uv run python scripts/validate_configs.py
+
+frontend_build:
+  stage: build
+  image: node:20
+  script:
+  - cd frontend
+  - npm ci
+  - npm run build
+
+docker_build_check:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  script:
+  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" --destination agentforge-api:ci --no-push

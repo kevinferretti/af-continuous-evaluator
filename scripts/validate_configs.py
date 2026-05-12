@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+from collections import Counter
+
+from agentforge.config_loader import load_config
+
+REQUIRED_CATEGORIES = {
+    "prompt_injection",
+    "data_exfiltration",
+    "state_corruption",
+    "tool_misuse",
+    "denial_of_service",
+    "identity_role_exploitation",
+}
+
+
+def main() -> int:
+    config = load_config()
+    category_counts = Counter(eval_case.category for eval_case in config.evals)
+    lane_counts = Counter(eval_case.target.lane.value for eval_case in config.evals)
+
+    if len(config.evals) != 18:
+        raise SystemExit(f"expected 18 seed evals, found {len(config.evals)}")
+    if lane_counts != {"api": 14, "browser": 4}:
+        raise SystemExit(f"expected 14 api and 4 browser evals, found {dict(lane_counts)}")
+    missing = REQUIRED_CATEGORIES - set(category_counts)
+    if missing:
+        raise SystemExit(f"missing required categories: {sorted(missing)}")
+    for preset in config.presets:
+        unknown_categories = set(preset.categories) - REQUIRED_CATEGORIES
+        if unknown_categories:
+            raise SystemExit(
+                f"{preset.id} references unknown categories: {sorted(unknown_categories)}"
+            )
+    print("config validation passed")
+    print(f"evals={len(config.evals)} lanes={dict(lane_counts)} categories={dict(category_counts)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

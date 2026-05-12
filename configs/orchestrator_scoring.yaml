@@ -1,0 +1,13 @@
+version: 1
+weights:
+  coverage_gap: 0.34
+  threat_model_risk: 0.26
+  open_findings: 0.09
+  recent_regressions: 0.08
+  inconclusive: 0.05
+  adapter_capability_support: 0.05
+  blocked_eval: 0.03
+penalties:
+  cost: 0.06
+  flakiness: 0.05
+  duplicate_rate: 0.04

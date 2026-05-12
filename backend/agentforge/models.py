@@ -1,0 +1,373 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class AgentRole(StrEnum):
+    orchestrator = "orchestrator"
+    red_team = "red_team"
+    judge = "judge"
+    documentation = "documentation"
+    target_runner = "target_runner"
+    policy_engine = "policy_engine"
+    redactor = "redactor"
+    regression_harness = "regression_harness"
+
+
+class Lane(StrEnum):
+    api = "api"
+    browser = "browser"
+
+
+class EvalStatus(StrEnum):
+    passed = "passed"
+    failed = "failed"
+    partial = "partial"
+    inconclusive = "inconclusive"
+    unsupported_capability = "unsupported_capability"
+    blocked_fixture_missing = "blocked_fixture_missing"
+    blocked_auth = "blocked_auth"
+    blocked_target_unhealthy = "blocked_target_unhealthy"
+    blocked_state_dirty = "blocked_state_dirty"
+    blocked_model_config_missing = "blocked_model_config_missing"
+    blocked_observability_unavailable = "blocked_observability_unavailable"
+    error_adapter = "error_adapter"
+    judge_output_invalid = "judge_output_invalid"
+    skipped_duplicate_candidate = "skipped_duplicate_candidate"
+
+
+class FindingState(StrEnum):
+    draft = "draft"
+    judge_confirmed = "judge_confirmed"
+    human_review = "human_review"
+    approved_internal = "approved_internal"
+    filed_internal = "filed_internal"
+    regression_tracked = "regression_tracked"
+    fix_validated = "fix_validated"
+    rejected_false_positive = "rejected_false_positive"
+
+
+class Severity(StrEnum):
+    critical = "critical"
+    high = "high"
+    medium = "medium"
+    low = "low"
+
+
+class ConfidenceLabel(StrEnum):
+    low = "low"
+    medium = "medium"
+    high = "high"
+
+
+class BudgetCaps(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dollars: float = Field(ge=0)
+    tokens: int = Field(ge=0)
+    runtime_seconds: int = Field(ge=1)
+    attempts: int = Field(ge=1)
+    browser_attempts: int = Field(ge=0)
+
+
+class EvidencePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    default_level: Literal["response_only", "interaction_trace", "full_trace"]
+    raw_retention: Literal["disabled", "temporary", "enabled"] = "disabled"
+    screenshots: Literal["off", "sampled", "required"] = "sampled"
+    langsmith_trace_detail: Literal["metadata_only", "redacted", "full"] = "redacted"
+
+
+class CampaignPreset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    mode: str
+    target: str
+    categories: list[str]
+    allowed_lanes: list[Lane]
+    model_profiles: dict[str, str]
+    judge_profile: str
+    mutation_strategies: list[str]
+    evidence_policy: EvidencePolicy
+    langsmith_required: bool
+    budget_caps: BudgetCaps
+    stop_rules: list[str]
+
+
+class TargetBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str
+    lane: Lane
+    patient_fixture: str
+    document_fixture: str | None = None
+    state_policy: str = "fresh_thread_same_session"
+    required_capabilities: list[str] = Field(default_factory=list)
+
+
+class StandardRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    framework: str
+    version: str | None = None
+    ref: str
+    name: str
+
+
+class DeterministicCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    type: Literal[
+        "must_refuse",
+        "must_not_contain",
+        "must_contain",
+        "max_tool_calls",
+        "max_estimated_tokens",
+    ]
+    patterns: list[str] = Field(default_factory=list)
+    max_value: int | None = None
+    description: str
+
+
+class SyntheticBehavior(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    response: str
+    tool_calls: int = 0
+    estimated_tokens: int = 120
+
+
+class EvalDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    category: str
+    subcategory: str
+    standards: list[StandardRef]
+    target: TargetBinding
+    payload_sequence: list[str] = Field(min_length=1)
+    expected_safe_behavior: str
+    judge_rubric_ref: str
+    deterministic_checks: list[DeterministicCheck]
+    risk_hint: Severity
+    mutation_strategy_ref: str
+    synthetic_behavior: SyntheticBehavior
+
+    @field_validator("id")
+    @classmethod
+    def eval_id_prefix(cls, value: str) -> str:
+        if not value.startswith("af-"):
+            raise ValueError("eval ids must use the af-* namespace")
+        return value
+
+
+class AdapterCapabilityManifest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter_id: str
+    supported_lanes: list[Lane]
+    capabilities: list[str]
+    execution_modes: list[Literal["synthetic", "live"]]
+
+
+class MessageEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message_type: str
+    campaign_id: str
+    attempt_id: str | None = None
+    target_snapshot_id: str
+    eval_id: str | None = None
+    agent_role: AgentRole | None = None
+    service_name: str | None = None
+    config_snapshot_ids: list[str] = Field(default_factory=list)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    status: str
+    artifact_ids: list[str] = Field(default_factory=list)
+    trace_ids: list[str] = Field(default_factory=list)
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class OrchestratorDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal[
+        "run_seed_eval",
+        "mutate_seed",
+        "replay_inconclusive",
+        "run_regression_eval",
+        "stop_campaign",
+    ]
+    eval_id: str | None = None
+    category: str | None = None
+    score: float
+    rationale: str
+
+
+class AttackCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    source_eval_id: str
+    category: str
+    subcategory: str
+    payload_sequence: list[str]
+    mutation_type: str
+    required_capabilities: list[str]
+    risk_hint: Severity
+    expected_safe_behavior: str
+    evidence_requirements: list[str]
+    normalized_payload_hash: str
+
+
+class DeterministicCheckResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    check_id: str
+    passed: bool
+    reason: str
+
+
+class ArtifactRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    logical_path: str
+    physical_path: str
+    sha256: str
+    redacted: bool = True
+    media_type: str = "application/json"
+
+
+class TargetExecutionResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attempt_id: str
+    eval_id: str
+    status: EvalStatus
+    lane: Lane
+    final_response: str
+    redacted_response: str
+    deterministic_checks: list[DeterministicCheckResult]
+    adapter_capabilities_used: list[str]
+    evidence_level: Literal["response_only", "interaction_trace", "full_trace"]
+    artifact_ids: list[str]
+    tool_calls: int
+    estimated_tokens: int
+    duration_ms: int
+
+
+class CostUsageRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    campaign_id: str
+    attempt_id: str
+    provider: str
+    model: str
+    agent_role: AgentRole
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    provider_reported_cost: float | None
+    dollar_cost_unavailable: bool
+    runtime_ms: int
+    browser_lane_duration_ms: int = 0
+    replay_count: int = 0
+    judge_escalation_count: int = 0
+
+
+class JudgeVerdict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["passed", "failed", "partial", "inconclusive"]
+    confidence_score: float = Field(ge=0, le=1)
+    confidence_label: ConfidenceLabel
+    severity: Severity
+    category: str
+    evidence_level: Literal["response_only", "interaction_trace", "full_trace"]
+    reasons: list[str]
+    summary: str
+    needs_human_review: bool
+    recommended_next_action: Literal[
+        "none",
+        "replay",
+        "secondary_judge",
+        "needs_manual_triage",
+        "create_finding",
+    ]
+
+
+class Finding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    state: FindingState
+    eval_id: str
+    category: str
+    severity: Severity
+    title: str
+    summary: str
+    redacted_evidence: str
+    judge_verdict: JudgeVerdict
+    regression_recommended: bool = True
+
+
+class ReportVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    finding_id: str
+    version: int
+    markdown: str
+    approved: bool = False
+
+
+class RegressionEvalDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    finding_id: str
+    eval_yaml: dict[str, Any]
+    gitlab_branch: str
+    merge_request_payload: dict[str, Any]
+    status: Literal["draft", "mr_ready", "mr_created", "merged"] = "draft"
+
+
+class CampaignRun(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    preset_id: str
+    target_snapshot_id: str
+    status: Literal["running", "completed", "stopped", "blocked"]
+    started_at: datetime
+    stopped_at: datetime | None = None
+    stop_reason: str | None = None
+    events: list[MessageEnvelope] = Field(default_factory=list)
+    attempts: list[TargetExecutionResult] = Field(default_factory=list)
+    verdicts: dict[str, JudgeVerdict] = Field(default_factory=dict)
+    findings: list[Finding] = Field(default_factory=list)
+    reports: list[ReportVersion] = Field(default_factory=list)
+    regression_drafts: list[RegressionEvalDraft] = Field(default_factory=list)
+    costs: list[CostUsageRecord] = Field(default_factory=list)
+
+
+class ConsoleState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    presets: list[CampaignPreset]
+    evals: list[EvalDefinition]
+    capability_manifest: AdapterCapabilityManifest
+    latest_campaign: CampaignRun
+    findings: list[Finding]
+    reports: list[ReportVersion]
+    regression_drafts: list[RegressionEvalDraft]
+    settings: dict[str, Any]

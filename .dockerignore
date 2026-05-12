@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+.pytest_cache
+.ruff_cache
+.venv
+__pycache__
+*.pyc
+
+frontend/node_modules
+frontend/dist
+
+artifacts
+reports
+screenshots
+gl-*-report.json
