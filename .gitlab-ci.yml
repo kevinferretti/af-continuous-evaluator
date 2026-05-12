@@ -49,8 +49,8 @@ frontend_build:
 
 docker_build_check:
   stage: build
-  image: docker:27
-  services:
-  - docker:27-dind
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
   script:
-  - docker build -f backend/Dockerfile -t agentforge-api:ci .
+  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" --destination agentforge-api:ci --no-push
