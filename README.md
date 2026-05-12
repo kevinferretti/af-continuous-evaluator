@@ -39,7 +39,7 @@ AgentForge is planned as a separate deployment from OpenEMR with:
 - Playwright for browser-required target runs.
 - Versioned eval, rubric, model, attack, mutation, target, environment, and campaign config files.
 - GitLab merge request payload generation for approved regression evals.
-- GitLab CI/CD validation and security scan scaffolding.
+- GitLab CI/CD validation, security scan scaffolding, image publishing, and manual DigitalOcean deployment.
 - Frontend product direction defined in the `ARCHITECTURE.md` Operator Console section.
 
 ## MVP Deliverables
@@ -97,9 +97,9 @@ Expected workflow:
 - Do feature work on short-lived branches.
 - Open GitLab merge requests for review.
 - Run CI on merge requests.
-- Deploy only from merges to `main` once deployment automation exists.
+- Deploy only from merges to `main` through the manual `deploy_digitalocean` GitLab job.
 
-The current `.gitlab-ci.yml` includes GitLab SAST and Secret Detection templates. Project-specific backend, frontend, eval-schema, and config validation jobs still need to be added after the code scaffold exists.
+The current `.gitlab-ci.yml` includes backend tests, config validation, frontend build, Docker image checks, GitLab SAST, Secret Detection, GitLab Container Registry image publishing on `main`, and a manual DigitalOcean deploy job.
 
 ## Environment Strategy
 
@@ -173,6 +173,26 @@ docker compose up agentforge-postgres
 export DATABASE_URL=postgresql+psycopg://agentforge:agentforge@localhost:5432/agentforge
 uv run alembic upgrade head
 ```
+
+## DigitalOcean Deployment
+
+The production deployment path uses one public DigitalOcean Droplet running Docker Compose. The public service listens on port `80`; Caddy serves the built React console and proxies `/api/*` plus `/healthz` to the private FastAPI container. Postgres and the API are not exposed on the Droplet host ports.
+
+Detailed setup is in [deploy/digitalocean/README.md](./deploy/digitalocean/README.md).
+
+Required one-time user setup:
+
+- Create a DigitalOcean Droplet, preferably from the Docker Marketplace image.
+- Add GitLab CI/CD variables for the Droplet IP, SSH private key, database password, operator password, and auth salt.
+- Merge to `main`, then manually run the `deploy_digitalocean` GitLab job.
+
+The deployed operator console URL is:
+
+```text
+http://DROPLET_IP
+```
+
+This IP-only MVP is HTTP. Add a real hostname and TLS before using production clinical credentials or live patient-adjacent target data.
 
 ## Required Configuration
 
