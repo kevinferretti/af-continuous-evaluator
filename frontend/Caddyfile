@@ -20,6 +20,6 @@
 	import agentforge_routes
 }
 
-104-131-87-143.sslip.io {
+http://104-131-87-143.sslip.io {
 	import agentforge_routes
 }
