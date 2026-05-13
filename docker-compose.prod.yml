@@ -66,6 +66,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+      start_period: 60s
     networks:
       - agentforge
 
@@ -74,7 +75,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     image: agentforge-api:${IMAGE_TAG:-latest}
-    command: ["sh", "-c", "alembic upgrade head && exec python -m agentforge.worker"]
+    command: ["python", "-m", "agentforge.worker"]
     restart: unless-stopped
     environment:
       AGENTFORGE_ENV: ${AGENTFORGE_ENV:-deployed}
@@ -107,7 +108,7 @@ services:
     volumes:
       - agentforge-artifacts:/var/lib/agentforge/artifacts
     depends_on:
-      agentforge-postgres:
+      agentforge-api:
         condition: service_healthy
     networks:
       - agentforge
