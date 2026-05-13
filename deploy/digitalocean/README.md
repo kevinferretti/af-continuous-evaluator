@@ -52,8 +52,18 @@ TARGET_PATIENT_ID=1
 TARGET_TIMEOUT_SECONDS=120
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
+MISTRAL_API_KEY=
+COHERE_API_KEY=
+TOGETHER_API_KEY=
+FIREWORKS_API_KEY=
+GROQ_API_KEY=
+CEREBRAS_API_KEY=
+OPENROUTER_API_KEY=
+OLLAMA_BASE_URL=
 LANGSMITH_API_KEY=
+LANGSMITH_TRACING=true
 LANGSMITH_PROJECT=agentforge-deployed
+LANGSMITH_ENDPOINT=https://api.smith.langchain.com
 GITLAB_TOKEN=
 GITLAB_PROJECT_PATH=
 GITLAB_DEFAULT_BRANCH=main
@@ -61,6 +71,8 @@ GITLAB_DEFAULT_BRANCH=main
 
 Use values without spaces or shell metacharacters for the required passwords/salts because the deploy job writes a Docker Compose `.env` file on the Droplet.
 Keep `TARGET_USERNAME` and `TARGET_PASSWORD` masked. The target URL, site id, patient id, and timeout are non-secret deployment settings for the current IP-only MVP.
+
+LangGraph itself is an SDK dependency and does not require a hosted LangGraph key for this deployment. LangSmith is separate observability; set `LANGSMITH_API_KEY` plus `LANGSMITH_TRACING=true` if you want campaign traces in LangSmith. Only add non-OpenAI provider keys when testing the fallback profiles documented in `MODEL_PROVIDER_STRATEGY.md`.
 
 On Windows, generate `DIGITALOCEAN_SSH_PRIVATE_KEY_B64` from the private key that matches the Droplet SSH public key:
 

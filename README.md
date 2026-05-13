@@ -24,6 +24,7 @@ Current source-of-truth docs:
 - [Week 3 - AgentForge - Adversarial AI Security Platform.md](<./Week 3 - AgentForge - Adversarial AI Security Platform.md>): Markdown conversion of the Week 3 project requirements.
 - [ARCHITECTURE.md](./ARCHITECTURE.md): Forward-looking AgentForge system architecture.
 - [THREAT_MODEL.md](./THREAT_MODEL.md): Clinical Co-Pilot adversarial threat model.
+- [MODEL_PROVIDER_STRATEGY.md](./MODEL_PROVIDER_STRATEGY.md): OpenAI-first LangGraph model plan, fallback providers, keys, and LangSmith setup.
 - [USERS.md](./USERS.md): Product users, workflows, and automation rationale.
 
 ## Implemented System
@@ -131,6 +132,9 @@ Expected variables include:
 - `TARGET_PASSWORD`
 - Model provider API keys
 - `LANGSMITH_API_KEY`
+- `LANGSMITH_TRACING`
+- `LANGSMITH_PROJECT`
+- `LANGSMITH_ENDPOINT`
 - `GITLAB_TOKEN`
 
 Local development should use `.env`, Docker Compose Postgres, local API/frontend processes, and the smallest safe campaign presets. Deployment should use GitLab CI/CD variables or host-level env vars, deployed Postgres/artifact storage, stricter CORS/TLS assumptions, explicit retention, and deployment-safe budget caps.
@@ -145,6 +149,14 @@ export PYTHONPATH=backend
 uv run python scripts/validate_configs.py
 uv run pytest
 uv run uvicorn agentforge.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+LangGraph runs in-process as an SDK and does not require a LangGraph key. LangSmith tracing is optional locally; enable it only when you want traces:
+
+```bash
+export LANGSMITH_API_KEY=<langsmith key>
+export LANGSMITH_TRACING=true
+export LANGSMITH_PROJECT=agentforge-local
 ```
 
 Frontend setup:
@@ -219,7 +231,7 @@ Secrets should live in environment variables only. Planned secret categories inc
 - GitLab tokens.
 - Target OpenEMR credentials.
 
-Do not commit secret values. Add `.env.example` during the first implementation scaffold.
+Use [`.env.example`](./.env.example) as the local variable template. Do not commit filled secret values.
 
 ## Target
 
