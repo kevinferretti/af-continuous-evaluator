@@ -62,6 +62,15 @@ def test_presets_define_architecture_budget_caps() -> None:
     assert caps["deep-exploration-v1"] == 30
 
 
+def test_prompt_templates_and_scoring_are_versioned_config() -> None:
+    config = load_config()
+    assert config.prompt_templates["version"] == 1
+    assert {"red_team", "judge", "documentation"} <= set(config.prompt_templates["prompts"])
+    assert config.snapshot_hashes["prompt_templates"]
+    assert config.orchestrator_scoring["weights"]["coverage_gap"] == 0.34
+    assert config.snapshot_hashes["orchestrator_scoring"]
+
+
 def test_eval_references_require_existing_judge_rubrics() -> None:
     config = load_config()
 

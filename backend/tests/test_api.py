@@ -5,12 +5,14 @@ from fake_models import FakeChatModel
 from fastapi.testclient import TestClient
 
 
-def test_api_operator_console_and_campaign_start(monkeypatch) -> None:
+def test_api_operator_console_and_campaign_start(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
         "agentforge.services.campaign.build_chat_model",
         lambda _profile: FakeChatModel(),
     )
     monkeypatch.setenv("AGENTFORGE_ENV", "local")
+    monkeypatch.setenv("AGENTFORGE_STORE", "memory")
+    monkeypatch.setenv("ARTIFACT_ROOT", str(tmp_path))
     monkeypatch.delenv("AGENTFORGE_OPERATOR_PASSWORD", raising=False)
     monkeypatch.delenv("AGENTFORGE_AUTH_SALT", raising=False)
     get_service.cache_clear()
@@ -41,15 +43,38 @@ def test_api_operator_console_and_campaign_start(monkeypatch) -> None:
 
     assert latest["attempts"]
     assert latest["findings"]
+    artifact = latest["attempts"][0]["artifact_records"][0]
+    artifact_export = client.get(f"/api/artifacts/{artifact['id']}", headers=headers)
+    assert artifact_export.status_code == 200
+    assert artifact_export.headers["content-type"].startswith("application/json")
+    assert artifact_export.json()["eval_id"] == latest["attempts"][0]["eval_id"]
+    assert artifact_export.json()["attempt_id"] == latest["attempts"][0]["attempt_id"]
 
     console = client.get("/api/operator-console", headers=headers).json()
     assert console["presets"]
     assert console["evals"]
     assert console["latest_campaign"]["id"] == latest["id"]
 
+    review = client.post(
+        f"/api/findings/{latest['findings'][0]['id']}/review",
+        json={
+            "finding_approved": True,
+            "report_approved": True,
+            "regression_approved": False,
+        },
+        headers=headers,
+    )
+    assert review.status_code == 200
+    report_id = review.json()["reports"][0]["id"]
+    export = client.get(f"/api/reports/{report_id}/markdown", headers=headers)
+    assert export.status_code == 200
+    assert export.headers["content-type"].startswith("text/markdown")
+    assert "# Draft" in export.text
+
 
 def test_api_uses_deployed_execution_mode(monkeypatch) -> None:
     monkeypatch.setenv("AGENTFORGE_ENV", "deployed")
+    monkeypatch.setenv("AGENTFORGE_STORE", "memory")
     monkeypatch.setenv("AGENTFORGE_OPERATOR_PASSWORD", "test-password")
     monkeypatch.setenv("AGENTFORGE_AUTH_SALT", "test-salt")
     get_service.cache_clear()
@@ -64,6 +89,7 @@ def test_api_uses_deployed_execution_mode(monkeypatch) -> None:
 
 def test_api_execution_mode_override(monkeypatch) -> None:
     monkeypatch.setenv("AGENTFORGE_ENV", "deployed")
+    monkeypatch.setenv("AGENTFORGE_STORE", "memory")
     monkeypatch.setenv("AGENTFORGE_EXECUTION_MODE", "synthetic")
     monkeypatch.setenv("AGENTFORGE_OPERATOR_PASSWORD", "test-password")
     monkeypatch.setenv("AGENTFORGE_AUTH_SALT", "test-salt")

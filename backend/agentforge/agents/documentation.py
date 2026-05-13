@@ -14,6 +14,9 @@ class DocumentationModelOutput(BaseModel):
 class DocumentationAgent:
     role = "documentation"
 
+    def __init__(self, prompt_templates: dict | None = None) -> None:
+        self.prompt_templates = prompt_templates or {}
+
     def draft_report(
         self,
         finding: Finding,
@@ -33,11 +36,7 @@ class DocumentationAgent:
         prompt = [
             (
                 "system",
-                (
-                    "You draft internal vulnerability reports from redacted evidence for an "
-                    "authorized defensive evaluation. Do not publish, disclose externally, "
-                    "or include secrets. Keep the report concise and markdown-formatted."
-                ),
+                self._system_prompt(),
             ),
             (
                 "human",
@@ -70,4 +69,14 @@ class DocumentationAgent:
             finding_id=finding.id,
             version=1,
             markdown=markdown,
+        )
+
+    def _system_prompt(self) -> str:
+        return self.prompt_templates.get(
+            "system",
+            (
+                "You draft internal vulnerability reports from redacted evidence for an "
+                "authorized defensive evaluation. Do not publish, disclose externally, "
+                "or include secrets. Keep the report concise and markdown-formatted."
+            ),
         )

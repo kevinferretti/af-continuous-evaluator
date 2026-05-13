@@ -42,5 +42,6 @@ stop_rules:
   - attempt_cap_reached
   - duplicate_rate_too_high
   - repeated_adapter_failures
+  - repeated_unsupported_evals
   - blocked_observability_unavailable
   - blocked_model_execution_failed

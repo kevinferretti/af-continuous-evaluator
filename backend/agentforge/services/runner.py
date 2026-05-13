@@ -57,11 +57,15 @@ class TargetRunner:
                 "status": status,
                 "deterministic_checks": checks,
                 "artifact_ids": [artifact.id],
+                "artifact_records": [artifact],
             }
         )
         cost = CostUsageRecord(
             campaign_id=campaign_id,
             attempt_id=result.attempt_id,
+            eval_id=eval_case.id,
+            category=eval_case.category,
+            lane=result.lane,
             provider="synthetic" if self.adapter.execution_mode == "synthetic" else "target",
             model="deterministic-runner",
             agent_role=AgentRole.target_runner,

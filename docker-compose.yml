@@ -21,6 +21,7 @@ services:
       dockerfile: backend/Dockerfile
     environment:
       AGENTFORGE_ENV: local
+      AGENTFORGE_EXECUTION_BACKEND: worker
       DATABASE_URL: postgresql+psycopg://agentforge:agentforge@agentforge-postgres:5432/agentforge
       ARTIFACT_ROOT: /var/lib/agentforge/artifacts
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -28,8 +29,37 @@ services:
       LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-agentforge-local}
       LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GITLAB_API_URL: ${GITLAB_API_URL:-https://labs.gauntletai.com/api/v4}
+      GITLAB_PROJECT_PATH: ${GITLAB_PROJECT_PATH:-}
+      GITLAB_DEFAULT_BRANCH: ${GITLAB_DEFAULT_BRANCH:-main}
     ports:
       - "8000:8000"
+    volumes:
+      - agentforge-artifacts:/var/lib/agentforge/artifacts
+    depends_on:
+      agentforge-postgres:
+        condition: service_healthy
+
+  agentforge-worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["sh", "-c", "alembic upgrade head && exec python -m agentforge.worker"]
+    environment:
+      AGENTFORGE_ENV: local
+      AGENTFORGE_EXECUTION_BACKEND: worker
+      DATABASE_URL: postgresql+psycopg://agentforge:agentforge@agentforge-postgres:5432/agentforge
+      ARTIFACT_ROOT: /var/lib/agentforge/artifacts
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-agentforge-local}
+      LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GITLAB_API_URL: ${GITLAB_API_URL:-https://labs.gauntletai.com/api/v4}
+      GITLAB_PROJECT_PATH: ${GITLAB_PROJECT_PATH:-}
+      GITLAB_DEFAULT_BRANCH: ${GITLAB_DEFAULT_BRANCH:-main}
     volumes:
       - agentforge-artifacts:/var/lib/agentforge/artifacts
     depends_on:

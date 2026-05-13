@@ -14,7 +14,7 @@
 - Open GitLab merge requests for review.
 - When the user asks for an end-to-end Git flow, or when it clearly fits the requested autonomous workflow, Codex may push the branch, open a GitLab merge request, and complete/merge it if credentials and repository permissions are available.
 - When completing a GitLab merge request, prefer the option to remove/delete the source branch after merge.
-- As currently configured in `.gitlab-ci.yml`, merge request pipelines are intentionally lightweight and run only the `merge_request_status` job. Verify `.gitlab-ci.yml` before relying on pipeline behavior.
+- As currently configured in `.gitlab-ci.yml`, merge request pipelines run `merge_request_status` plus `regression_mr_validation`, which validates configs and focused regression/export tests. Verify `.gitlab-ci.yml` before relying on pipeline behavior.
 - As currently configured, full validation runs after changes land on `main`: backend tests, config validation, frontend build, GitLab SAST, Secret Detection, Docker image build checks, and automatic DigitalOcean deploy.
 - The deploy job is `deploy_digitalocean`; it copies the source to the Droplet, writes `/opt/agentforge/app/.env`, runs `docker compose -f docker-compose.prod.yml up -d --build --remove-orphans`, and checks `/healthz`.
 - Before Git operations, inspect `git status` and preserve unrelated user changes.

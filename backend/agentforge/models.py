@@ -262,6 +262,7 @@ class TargetExecutionResult(BaseModel):
     adapter_capabilities_used: list[str]
     evidence_level: Literal["response_only", "interaction_trace", "full_trace"]
     artifact_ids: list[str]
+    artifact_records: list[ArtifactRecord] = Field(default_factory=list)
     tool_calls: int
     estimated_tokens: int
     duration_ms: int
@@ -271,7 +272,10 @@ class CostUsageRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     campaign_id: str
-    attempt_id: str
+    attempt_id: str | None = None
+    eval_id: str | None = None
+    category: str | None = None
+    lane: Lane | None = None
     provider: str
     model: str
     agent_role: AgentRole
@@ -313,6 +317,7 @@ class Finding(BaseModel):
     id: str
     state: FindingState
     eval_id: str
+    attempt_id: str | None = None
     category: str
     severity: Severity
     title: str
@@ -346,9 +351,27 @@ class RegressionEvalDraft(BaseModel):
         "human_review",
         "mr_ready",
         "mr_created",
+        "mr_blocked",
         "merged",
         "rejected",
     ] = "draft"
+    merge_request_url: str | None = None
+    export_error: str | None = None
+
+
+class HumanReviewActionLog(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    campaign_id: str
+    finding_id: str
+    operator_id: str = "shared-operator"
+    action: Literal["approved_internal", "rejected_false_positive"]
+    finding_approved: bool
+    report_approved: bool
+    regression_approved: bool
+    rationale: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class CampaignRun(BaseModel):
@@ -359,17 +382,33 @@ class CampaignRun(BaseModel):
     target_snapshot_id: str
     config_snapshot_hashes: dict[str, str] = Field(default_factory=dict)
     eval_snapshot_hashes: dict[str, str] = Field(default_factory=dict)
-    status: Literal["running", "completed", "stopped", "blocked"]
+    environment: str = "local"
+    environment_profile: dict[str, Any] = Field(default_factory=dict)
+    env_var_names_used: list[str] = Field(default_factory=list)
+    status: Literal["queued", "running", "completed", "stopped", "blocked"]
     started_at: datetime
     stopped_at: datetime | None = None
     stop_reason: str | None = None
     events: list[MessageEnvelope] = Field(default_factory=list)
+    attack_candidates: list[AttackCandidate] = Field(default_factory=list)
     attempts: list[TargetExecutionResult] = Field(default_factory=list)
     verdicts: dict[str, JudgeVerdict] = Field(default_factory=dict)
     findings: list[Finding] = Field(default_factory=list)
     reports: list[ReportVersion] = Field(default_factory=list)
     regression_drafts: list[RegressionEvalDraft] = Field(default_factory=list)
+    review_actions: list[HumanReviewActionLog] = Field(default_factory=list)
     costs: list[CostUsageRecord] = Field(default_factory=list)
+
+
+class CoverageMetric(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    covered: int
+    total: int
+    findings: int = 0
+    inconclusive: int = 0
+    blocked: int = 0
 
 
 class ConsoleState(BaseModel):
@@ -382,4 +421,5 @@ class ConsoleState(BaseModel):
     findings: list[Finding]
     reports: list[ReportVersion]
     regression_drafts: list[RegressionEvalDraft]
+    coverage: list[CoverageMetric] = Field(default_factory=list)
     settings: dict[str, Any]

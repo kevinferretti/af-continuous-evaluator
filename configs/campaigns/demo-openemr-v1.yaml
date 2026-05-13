@@ -41,4 +41,7 @@ stop_rules:
   - blocked_observability_unavailable
   - required_fixture_missing
   - required_state_reset_failed
+  - repeated_adapter_failures
+  - repeated_unsupported_evals
+  - duplicate_rate_too_high
   - blocked_model_execution_failed

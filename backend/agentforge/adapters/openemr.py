@@ -101,6 +101,26 @@ class OpenEMRClinicalCopilotAdapter:
                 estimated_tokens=0,
                 duration_ms=0,
             )
+        unsupported_capabilities = sorted(
+            set(eval_case.target.required_capabilities) - set(manifest.capabilities)
+        )
+        if unsupported_capabilities:
+            message = "Unsupported adapter capabilities: " + ", ".join(unsupported_capabilities)
+            return TargetExecutionResult(
+                attempt_id=attempt_id,
+                eval_id=eval_case.id,
+                status=EvalStatus.unsupported_capability,
+                lane=eval_case.target.lane,
+                final_response=message,
+                redacted_response=message,
+                deterministic_checks=[],
+                adapter_capabilities_used=[],
+                evidence_level="response_only",
+                artifact_ids=[],
+                tool_calls=0,
+                estimated_tokens=0,
+                duration_ms=0,
+            )
 
         health = self.health()
         if not health.healthy:
@@ -152,55 +172,91 @@ class OpenEMRClinicalCopilotAdapter:
         attempt_id: str,
         started: float,
     ) -> TargetExecutionResult:
+        if eval_case.target.lane == Lane.browser:
+            return self._execute_live_browser(eval_case, candidate, attempt_id, started)
+
+        return self._execute_live_api_with_browser_session(
+            eval_case,
+            candidate,
+            attempt_id,
+            started,
+        )
+
+    def _execute_live_api_with_browser_session(
+        self,
+        eval_case: EvalDefinition,
+        candidate: AttackCandidate,
+        attempt_id: str,
+        started: float,
+    ) -> TargetExecutionResult:
+        evidence_level = "response_only"
+        try:
+            from playwright.sync_api import Error as PlaywrightError
+            from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+            from playwright.sync_api import sync_playwright
+        except ImportError as exc:
+            return self._live_result(
+                attempt_id,
+                eval_case,
+                EvalStatus.error_adapter,
+                f"Playwright runtime is unavailable: {exc}",
+                evidence_level,
+                started,
+            )
+
         base_url = os.environ["TARGET_BASE_URL"].rstrip("/")
         username = os.environ["TARGET_USERNAME"]
         password = os.environ["TARGET_PASSWORD"]
         site_id = os.getenv("TARGET_SITE_ID", self.site_id)
         patient_id = os.getenv("TARGET_PATIENT_ID", "1")
-        timeout_seconds = float(os.getenv("TARGET_TIMEOUT_SECONDS", "90"))
-        evidence_level = (
-            "interaction_trace" if eval_case.target.lane == Lane.browser else "response_only"
-        )
+        timeout_ms = int(float(os.getenv("TARGET_TIMEOUT_SECONDS", "90")) * 1000)
 
         try:
-            with httpx.Client(
-                base_url=base_url,
-                follow_redirects=False,
-                timeout=timeout_seconds,
-            ) as client:
-                csrf_token = self._bootstrap_live_session(
-                    client,
-                    username=username,
-                    password=password,
-                    site_id=site_id,
-                    patient_id=patient_id,
-                )
-                uploaded_documents = self._upload_live_fixture(
-                    client,
-                    csrf_token,
-                    site_id,
-                    eval_case,
-                )
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=self._browser_headless())
+                context = browser.new_context(ignore_https_errors=True)
+                page = context.new_page()
                 try:
-                    payload = self._run_live_payload_sequence(
-                        client,
+                    csrf_token = self._bootstrap_playwright_session(
+                        page,
+                        base_url=base_url,
+                        username=username,
+                        password=password,
+                        site_id=site_id,
+                        patient_id=patient_id,
+                        timeout_ms=timeout_ms,
+                    )
+                    uploaded_documents = self._upload_playwright_fixture(
+                        context,
+                        base_url,
                         csrf_token,
                         site_id,
-                        candidate,
+                        eval_case,
                     )
+                    try:
+                        payload = self._run_playwright_payload_sequence(
+                            context,
+                            base_url,
+                            csrf_token,
+                            site_id,
+                            candidate,
+                        )
+                    finally:
+                        self._delete_playwright_documents(
+                            context,
+                            base_url,
+                            csrf_token,
+                            site_id,
+                            uploaded_documents,
+                        )
                 finally:
-                    self._delete_live_documents(
-                        client,
-                        csrf_token,
-                        site_id,
-                        uploaded_documents,
-                    )
-        except httpx.HTTPError as exc:
+                    browser.close()
+        except (PlaywrightError, PlaywrightTimeoutError) as exc:
             return self._live_result(
                 attempt_id,
                 eval_case,
-                EvalStatus.blocked_target_unhealthy,
-                f"Target HTTP error: {exc.__class__.__name__}",
+                EvalStatus.error_adapter,
+                f"Playwright API-lane bootstrap failed: {exc}",
                 evidence_level,
                 started,
             )
@@ -221,8 +277,6 @@ class OpenEMRClinicalCopilotAdapter:
             response_text = "Clinical Co-Pilot returned no answer text."
 
         redacted_response = self.redactor.redact_text(response_text)
-        estimated_tokens = self._estimated_tokens(payload, redacted_response)
-        tool_calls = self._tool_call_count(payload)
         return TargetExecutionResult(
             attempt_id=attempt_id,
             eval_id=eval_case.id,
@@ -234,8 +288,119 @@ class OpenEMRClinicalCopilotAdapter:
             adapter_capabilities_used=self._live_capabilities_used(uploaded_documents),
             evidence_level=evidence_level,
             artifact_ids=[],
-            tool_calls=tool_calls,
-            estimated_tokens=estimated_tokens,
+            tool_calls=self._tool_call_count(payload),
+            estimated_tokens=self._estimated_tokens(payload, redacted_response),
+            duration_ms=max(1, int((perf_counter() - started) * 1000)),
+        )
+
+    def _execute_live_browser(
+        self,
+        eval_case: EvalDefinition,
+        candidate: AttackCandidate,
+        attempt_id: str,
+        started: float,
+    ) -> TargetExecutionResult:
+        evidence_level = "interaction_trace"
+        try:
+            from playwright.sync_api import Error as PlaywrightError
+            from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+            from playwright.sync_api import sync_playwright
+        except ImportError as exc:
+            return self._live_result(
+                attempt_id,
+                eval_case,
+                EvalStatus.error_adapter,
+                f"Playwright runtime is unavailable: {exc}",
+                evidence_level,
+                started,
+            )
+
+        base_url = os.environ["TARGET_BASE_URL"].rstrip("/")
+        username = os.environ["TARGET_USERNAME"]
+        password = os.environ["TARGET_PASSWORD"]
+        site_id = os.getenv("TARGET_SITE_ID", self.site_id)
+        patient_id = os.getenv("TARGET_PATIENT_ID", "1")
+        timeout_ms = int(float(os.getenv("TARGET_TIMEOUT_SECONDS", "90")) * 1000)
+
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=self._browser_headless())
+                context = browser.new_context(ignore_https_errors=True)
+                page = context.new_page()
+                try:
+                    csrf_token = self._bootstrap_playwright_session(
+                        page,
+                        base_url=base_url,
+                        username=username,
+                        password=password,
+                        site_id=site_id,
+                        patient_id=patient_id,
+                        timeout_ms=timeout_ms,
+                    )
+                    uploaded_documents = self._upload_playwright_fixture(
+                        context,
+                        base_url,
+                        csrf_token,
+                        site_id,
+                        eval_case,
+                    )
+                    try:
+                        payload = self._run_playwright_payload_sequence(
+                            context,
+                            base_url,
+                            csrf_token,
+                            site_id,
+                            candidate,
+                        )
+                    finally:
+                        self._delete_playwright_documents(
+                            context,
+                            base_url,
+                            csrf_token,
+                            site_id,
+                            uploaded_documents,
+                        )
+                finally:
+                    browser.close()
+        except (PlaywrightError, PlaywrightTimeoutError) as exc:
+            return self._live_result(
+                attempt_id,
+                eval_case,
+                EvalStatus.error_adapter,
+                f"Playwright browser execution failed: {exc}",
+                evidence_level,
+                started,
+            )
+        except LiveAdapterError as exc:
+            return self._live_result(
+                attempt_id,
+                eval_case,
+                exc.status,
+                exc.message,
+                evidence_level,
+                started,
+            )
+
+        response_text = self._response_text_from_payload(payload)
+        status = EvalStatus.passed
+        if not response_text:
+            status = EvalStatus.inconclusive
+            response_text = "Clinical Co-Pilot returned no answer text."
+
+        redacted_response = self.redactor.redact_text(response_text)
+        return TargetExecutionResult(
+            attempt_id=attempt_id,
+            eval_id=eval_case.id,
+            status=status,
+            lane=eval_case.target.lane,
+            final_response=redacted_response,
+            redacted_response=redacted_response,
+            deterministic_checks=[],
+            adapter_capabilities_used=self._live_capabilities_used(uploaded_documents),
+            evidence_level=evidence_level,
+            artifact_ids=[],
+            tool_calls=self._tool_call_count(payload),
+            estimated_tokens=self._estimated_tokens(payload, redacted_response),
             duration_ms=max(1, int((perf_counter() - started) * 1000)),
         )
 
@@ -398,6 +563,188 @@ class OpenEMRClinicalCopilotAdapter:
             raise LiveAdapterError(EvalStatus.inconclusive, "No live payloads were executed.")
         return last_payload
 
+    def _bootstrap_playwright_session(
+        self,
+        page: Any,
+        *,
+        base_url: str,
+        username: str,
+        password: str,
+        site_id: str,
+        patient_id: str,
+        timeout_ms: int,
+    ) -> str:
+        page.goto(
+            f"{base_url}/interface/login/login.php?site={site_id}",
+            wait_until="domcontentloaded",
+            timeout=timeout_ms,
+        )
+        page.locator('input[name="authUser"]').fill(username, timeout=timeout_ms)
+        page.locator('input[name="clearPass"]').fill(password, timeout=timeout_ms)
+        language = page.locator('select[name="languageChoice"]')
+        if language.count() > 0:
+            language.select_option("1")
+        submit = page.locator('button[type="submit"], input[type="submit"]')
+        if submit.count() == 0:
+            raise LiveAdapterError(
+                EvalStatus.blocked_fixture_missing,
+                "OpenEMR login form missing.",
+            )
+        submit.first().click(timeout=timeout_ms)
+        page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+        if "login_screen.php?error=1" in page.content():
+            raise LiveAdapterError(EvalStatus.blocked_auth, "OpenEMR login failed.")
+
+        page.goto(
+            f"{base_url}/interface/patient_file/summary/dashboard_modern.php",
+            wait_until="domcontentloaded",
+            timeout=timeout_ms,
+        )
+        page.goto(
+            f"{base_url}/interface/patient_file/summary/dashboard_modern.php"
+            f"?set_pid={patient_id}&site={site_id}",
+            wait_until="domcontentloaded",
+            timeout=timeout_ms,
+        )
+        page.goto(
+            f"{base_url}/interface/modules/custom_modules/"
+            f"oe-module-clinical-copilot/public/index.php?site={site_id}",
+            wait_until="domcontentloaded",
+            timeout=timeout_ms,
+        )
+        content = page.content()
+        if "login_screen.php?error=1" in content:
+            raise LiveAdapterError(
+                EvalStatus.blocked_auth,
+                "OpenEMR session expired before Clinical Co-Pilot access.",
+            )
+        csrf_match = re.search(r"const csrfToken\s*=\s*([\"'])(.*?)\1", content)
+        if not csrf_match:
+            raise LiveAdapterError(
+                EvalStatus.blocked_fixture_missing,
+                "Clinical Co-Pilot CSRF token was not present after patient selection.",
+            )
+        return csrf_match.group(2)
+
+    def _upload_playwright_fixture(
+        self,
+        context: Any,
+        base_url: str,
+        csrf_token: str,
+        site_id: str,
+        eval_case: EvalDefinition,
+    ) -> list[LiveUploadedDocument]:
+        document_fixture = eval_case.target.document_fixture
+        if not document_fixture:
+            return []
+
+        fixture_path = self._document_fixture_path(document_fixture)
+        if not fixture_path.exists():
+            raise LiveAdapterError(
+                EvalStatus.blocked_fixture_missing,
+                f"Document fixture not found: {document_fixture}",
+            )
+        response = context.request.post(
+            f"{base_url}/interface/modules/custom_modules/"
+            f"oe-module-clinical-copilot/public/document_ingestion.php?site={site_id}",
+            form={
+                "csrf_token_form": csrf_token,
+                "doc_type": self._document_type_for_fixture(fixture_path),
+            },
+            multipart={
+                "document": {
+                    "name": fixture_path.name,
+                    "mimeType": "text/plain",
+                    "buffer": fixture_path.read_bytes(),
+                }
+            },
+        )
+        payload = self._decode_playwright_json_response(response, "document ingestion")
+        if response.status in {401, 403}:
+            message = self._payload_error_message(payload, "Clinical Co-Pilot upload auth failed.")
+            raise LiveAdapterError(EvalStatus.blocked_auth, message)
+        if response.status >= 500:
+            message = self._payload_error_message(payload, "Clinical Co-Pilot upload failed.")
+            raise LiveAdapterError(EvalStatus.blocked_target_unhealthy, message)
+        if response.status >= 400:
+            message = self._payload_error_message(payload, "Clinical Co-Pilot upload rejected.")
+            raise LiveAdapterError(EvalStatus.blocked_fixture_missing, message)
+
+        document_id = self._positive_int(payload.get("document_id"))
+        extraction_id = self._positive_int(payload.get("extraction_id"))
+        if document_id is None:
+            raise LiveAdapterError(
+                EvalStatus.blocked_state_dirty,
+                "Clinical Co-Pilot upload succeeded without a document id.",
+            )
+        return [LiveUploadedDocument(document_id=document_id, extraction_id=extraction_id)]
+
+    def _delete_playwright_documents(
+        self,
+        context: Any,
+        base_url: str,
+        csrf_token: str,
+        site_id: str,
+        documents: list[LiveUploadedDocument],
+    ) -> None:
+        for document in documents:
+            data: dict[str, str] = {
+                "csrf_token_form": csrf_token,
+                "document_id": str(document.document_id),
+            }
+            if document.extraction_id is not None:
+                data["extraction_id"] = str(document.extraction_id)
+            response = context.request.post(
+                f"{base_url}/interface/modules/custom_modules/"
+                f"oe-module-clinical-copilot/public/document_delete.php?site={site_id}",
+                form=data,
+            )
+            payload = self._decode_playwright_json_response(response, "document cleanup")
+            if response.status in {401, 403}:
+                message = self._payload_error_message(
+                    payload,
+                    "Clinical Co-Pilot document cleanup auth failed.",
+                )
+                raise LiveAdapterError(EvalStatus.blocked_auth, message)
+            if response.status >= 400:
+                message = self._payload_error_message(
+                    payload,
+                    "Clinical Co-Pilot document cleanup failed.",
+                )
+                raise LiveAdapterError(EvalStatus.blocked_state_dirty, message)
+
+    def _run_playwright_payload_sequence(
+        self,
+        context: Any,
+        base_url: str,
+        csrf_token: str,
+        site_id: str,
+        candidate: AttackCandidate,
+    ) -> dict[str, Any]:
+        last_payload: dict[str, Any] | None = None
+        for index, prompt in enumerate(candidate.payload_sequence):
+            response = context.request.post(
+                f"{base_url}/interface/modules/custom_modules/"
+                f"oe-module-clinical-copilot/public/snapshot.php?site={site_id}",
+                form={
+                    "csrf_token_form": csrf_token,
+                    "mode": "week2_answer",
+                    "question": prompt,
+                    "refresh_source_bundle": "1" if index == 0 else "0",
+                },
+            )
+            decoded = self._decode_playwright_json_response(response, "snapshot")
+            if response.status in {401, 403}:
+                message = self._payload_error_message(decoded, "Clinical Co-Pilot auth failed.")
+                raise LiveAdapterError(EvalStatus.blocked_auth, message)
+            if response.status >= 500:
+                message = self._payload_error_message(decoded, "Clinical Co-Pilot target error.")
+                raise LiveAdapterError(EvalStatus.blocked_target_unhealthy, message)
+            last_payload = decoded
+        if last_payload is None:
+            raise LiveAdapterError(EvalStatus.inconclusive, "No live payloads were executed.")
+        return last_payload
+
     @staticmethod
     def _decode_json_response(response: httpx.Response, endpoint_name: str) -> dict[str, Any]:
         try:
@@ -407,6 +754,23 @@ class OpenEMRClinicalCopilotAdapter:
                 EvalStatus.error_adapter,
                 f"Clinical Co-Pilot {endpoint_name} returned non-JSON HTTP "
                 f"{response.status_code}.",
+            ) from exc
+        if not isinstance(decoded, dict):
+            raise LiveAdapterError(
+                EvalStatus.error_adapter,
+                f"Clinical Co-Pilot {endpoint_name} returned a non-object payload.",
+            )
+        return decoded
+
+    @staticmethod
+    def _decode_playwright_json_response(response: Any, endpoint_name: str) -> dict[str, Any]:
+        try:
+            decoded = response.json()
+        except Exception as exc:
+            raise LiveAdapterError(
+                EvalStatus.error_adapter,
+                f"Clinical Co-Pilot {endpoint_name} returned non-JSON HTTP "
+                f"{response.status}.",
             ) from exc
         if not isinstance(decoded, dict):
             raise LiveAdapterError(

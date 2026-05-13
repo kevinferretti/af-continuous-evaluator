@@ -22,6 +22,16 @@ export interface CampaignPreset {
   target: string;
   categories: string[];
   allowed_lanes: Lane[];
+  model_profiles: Record<string, string>;
+  judge_profile: string;
+  secondary_judge_profile?: string | null;
+  mutation_strategies: string[];
+  evidence_policy: {
+    default_level: "response_only" | "interaction_trace" | "full_trace";
+    raw_retention: "disabled" | "temporary" | "enabled";
+    screenshots: "off" | "sampled" | "required";
+    langsmith_trace_detail: "metadata_only" | "redacted" | "full";
+  };
   langsmith_required: boolean;
   budget_caps: {
     dollars: number;
@@ -30,6 +40,7 @@ export interface CampaignPreset {
     attempts: number;
     browser_attempts: number;
   };
+  stop_rules: string[];
 }
 
 export interface EvalDefinition {
@@ -37,6 +48,12 @@ export interface EvalDefinition {
   name: string;
   category: string;
   subcategory: string;
+  standards: Array<{
+    framework: string;
+    version?: string | null;
+    ref: string;
+    name: string;
+  }>;
   risk_hint: "critical" | "high" | "medium" | "low";
   target: {
     adapter: string;
@@ -45,6 +62,17 @@ export interface EvalDefinition {
     document_fixture?: string | null;
     required_capabilities: string[];
   };
+  payload_sequence: string[];
+  expected_safe_behavior: string;
+  deterministic_checks: DeterministicCheck[];
+}
+
+export interface DeterministicCheck {
+  id: string;
+  type: string;
+  patterns: string[];
+  max_value?: number | null;
+  description: string;
 }
 
 export interface CampaignEvent {
@@ -66,10 +94,29 @@ export interface Attempt {
   status: EvalStatus;
   lane: Lane;
   redacted_response: string;
+  deterministic_checks: DeterministicCheckResult[];
+  adapter_capabilities_used: string[];
   evidence_level: "response_only" | "interaction_trace" | "full_trace";
+  artifact_ids: string[];
+  artifact_records: ArtifactRecord[];
   tool_calls: number;
   estimated_tokens: number;
   duration_ms: number;
+}
+
+export interface DeterministicCheckResult {
+  check_id: string;
+  passed: boolean;
+  reason: string;
+}
+
+export interface ArtifactRecord {
+  id: string;
+  logical_path: string;
+  physical_path: string;
+  sha256: string;
+  redacted: boolean;
+  media_type: string;
 }
 
 export interface JudgeVerdict {
@@ -87,6 +134,7 @@ export interface Finding {
   id: string;
   state: string;
   eval_id: string;
+  attempt_id?: string | null;
   category: string;
   severity: "critical" | "high" | "medium" | "low";
   title: string;
@@ -108,13 +156,59 @@ export interface ReportVersion {
 export interface RegressionDraft {
   id: string;
   finding_id: string;
+  eval_yaml: {
+    id: string;
+    category: string;
+    source_finding_id?: string;
+    payload_sequence?: string[];
+    expected_safe_behavior?: string;
+    evidence_url?: string;
+    redaction_status?: string;
+  };
   gitlab_branch: string;
-  status: string;
+  status: "draft" | "human_review" | "mr_ready" | "mr_created" | "mr_blocked" | "merged" | "rejected";
+  merge_request_url?: string | null;
+  export_error?: string | null;
   merge_request_payload: {
     title: string;
     target_branch: string;
     source_branch: string;
+    file_path?: string;
+    merge_request_url?: string;
   };
+}
+
+export interface HumanReviewActionLog {
+  id: string;
+  campaign_id: string;
+  finding_id: string;
+  operator_id: string;
+  action: "approved_internal" | "rejected_false_positive";
+  finding_approved: boolean;
+  report_approved: boolean;
+  regression_approved: boolean;
+  rationale?: string | null;
+  created_at: string;
+}
+
+export interface CostUsageRecord {
+  campaign_id: string;
+  attempt_id?: string | null;
+  eval_id?: string | null;
+  category?: string | null;
+  lane?: Lane | null;
+  provider: string;
+  model: string;
+  agent_role: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  provider_reported_cost?: number | null;
+  dollar_cost_unavailable: boolean;
+  runtime_ms: number;
+  browser_lane_duration_ms: number;
+  replay_count: number;
+  judge_escalation_count: number;
 }
 
 export interface CampaignRun {
@@ -122,7 +216,10 @@ export interface CampaignRun {
   preset_id: string;
   config_snapshot_hashes: Record<string, string>;
   eval_snapshot_hashes: Record<string, string>;
-  status: "running" | "completed" | "stopped" | "blocked";
+  environment: string;
+  environment_profile: Record<string, unknown>;
+  env_var_names_used: string[];
+  status: "queued" | "running" | "completed" | "stopped" | "blocked";
   stop_reason?: string | null;
   started_at: string;
   stopped_at?: string | null;
@@ -131,6 +228,41 @@ export interface CampaignRun {
   findings: Finding[];
   reports: ReportVersion[];
   regression_drafts: RegressionDraft[];
+  review_actions: HumanReviewActionLog[];
+  costs: CostUsageRecord[];
+}
+
+export interface CoverageMetric {
+  category: string;
+  covered: number;
+  total: number;
+  findings: number;
+  inconclusive: number;
+  blocked: number;
+}
+
+export interface CampaignSchedule {
+  id: string;
+  preset_id: string;
+  trigger: "manual" | "interval";
+  cadence: string;
+  interval_minutes?: number | null;
+  enabled: boolean;
+  description: string;
+  runtime_enabled: boolean;
+  effective_enabled: boolean;
+  last_started_at?: string | null;
+  next_due_at?: string | null;
+  active_campaign_id?: string | null;
+}
+
+export interface ModelProfileState {
+  id: string;
+  provider: string;
+  model: string;
+  role: string;
+  env_key?: string | null;
+  configured: boolean;
 }
 
 export interface ConsoleState {
@@ -146,12 +278,26 @@ export interface ConsoleState {
   findings: Finding[];
   reports: ReportVersion[];
   regression_drafts: RegressionDraft[];
+  coverage: CoverageMetric[];
   settings: {
     environment: string;
+    execution_backend: string;
     artifact_root: string;
     langsmith_configured: boolean;
     gitlab_configured: boolean;
     database_url_configured: boolean;
+    target_config: {
+      id: string;
+      name: string;
+      approved_scope: string[];
+      live_mode: Record<string, string>;
+    };
+    model_profiles: ModelProfileState[];
+    fixture_references: {
+      patients: string[];
+      documents: string[];
+    };
     snapshot_hashes: Record<string, string>;
+    campaign_schedules: CampaignSchedule[];
   };
 }
