@@ -184,7 +184,7 @@ Detailed setup is in [deploy/digitalocean/README.md](./deploy/digitalocean/READM
 Required one-time user setup:
 
 - Create a DigitalOcean Droplet, preferably from the Docker Marketplace image.
-- Add GitLab CI/CD variables for the Droplet IP, SSH private key, database password, operator password, and auth salt.
+- Add GitLab CI/CD variables for the Droplet IP, base64-encoded SSH private key, database password, operator password, and auth salt.
 - Merge to `main`; the main pipeline deploys automatically after tests, builds, scans, and Docker image build checks succeed.
 
 The deployed operator console URL is:
