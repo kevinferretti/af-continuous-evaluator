@@ -35,7 +35,7 @@ Required:
 
 ```text
 DIGITALOCEAN_HOST=DROPLET_IP
-DIGITALOCEAN_SSH_PRIVATE_KEY=<private key that can SSH to root@DROPLET_IP>
+DIGITALOCEAN_SSH_PRIVATE_KEY_B64=<base64 private key that can SSH to root@DROPLET_IP>
 POSTGRES_PASSWORD=<random database password>
 AGENTFORGE_OPERATOR_PASSWORD=<operator login password>
 AGENTFORGE_AUTH_SALT=<random signing salt>
@@ -57,6 +57,12 @@ GITLAB_DEFAULT_BRANCH=main
 ```
 
 Use values without spaces or shell metacharacters for the required passwords/salts because the deploy job writes a Docker Compose `.env` file on the Droplet.
+
+On Windows, generate `DIGITALOCEAN_SSH_PRIVATE_KEY_B64` from the private key that matches the Droplet SSH public key:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\.ssh\id_ed25519"))
+```
 
 ## Deploy
 
