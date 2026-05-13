@@ -1,8 +1,4 @@
-{
-	auto_https off
-}
-
-:80 {
+(agentforge_routes) {
 	encode zstd gzip
 
 	handle /api/* {
@@ -18,4 +14,12 @@
 		try_files {path} /index.html
 		file_server
 	}
+}
+
+:80 {
+	import agentforge_routes
+}
+
+104-131-87-143.sslip.io {
+	import agentforge_routes
 }
