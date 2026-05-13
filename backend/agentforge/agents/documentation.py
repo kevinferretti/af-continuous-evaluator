@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from agentforge.agents.errors import AgentModelExecutionError
+from agentforge.agents.errors import AgentModelExecutionError, model_error_message
 from agentforge.models import EvalDefinition, Finding, ReportVersion
 from pydantic import BaseModel, Field
 
@@ -58,7 +58,9 @@ class DocumentationAgent:
         try:
             output = model.with_structured_output(DocumentationModelOutput).invoke(prompt)
         except Exception as exc:
-            raise AgentModelExecutionError("documentation model invocation failed") from exc
+            raise AgentModelExecutionError(
+                model_error_message("documentation model invocation failed", exc)
+            ) from exc
 
         markdown = output.markdown.strip()
         if not markdown:

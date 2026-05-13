@@ -16,6 +16,8 @@ def test_openai_model_profile_can_build_chat_model(monkeypatch) -> None:
     assert model.model_name == "gpt-5-mini"
     assert model.use_responses_api is True
     assert model.reasoning_effort == "low"
+    assert model.request_timeout == 60
+    assert model.max_retries == 1
 
 
 def test_openai_model_profile_requires_configured_key(monkeypatch) -> None:

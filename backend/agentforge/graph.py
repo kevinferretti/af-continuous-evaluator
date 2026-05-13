@@ -37,7 +37,10 @@ def build_campaign_graph():
 
     def execute_campaign_node(state: CampaignGraphState) -> CampaignGraphState:
         service = state["service"]
-        run = service._run_campaign(state.get("preset_id", "smoke-openemr-v1"))
+        run = service._run_campaign(
+            state.get("preset_id", "smoke-openemr-v1"),
+            run=state.get("run"),
+        )
         return {
             **state,
             "run": run,

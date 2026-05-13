@@ -88,7 +88,7 @@ def list_presets():
 @app.post("/api/campaigns/start", dependencies=[Depends(require_operator)])
 def start_campaign(request: StartCampaignRequest):
     try:
-        return get_service().run_campaign(request.preset_id)
+        return get_service().start_campaign(request.preset_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

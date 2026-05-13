@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentforge.agents.errors import AgentModelExecutionError
+from agentforge.agents.errors import AgentModelExecutionError, model_error_message
 from agentforge.models import EvalDefinition, JudgeVerdict, TargetExecutionResult
 
 
@@ -52,7 +52,9 @@ class JudgeAgent:
         try:
             verdict = model.with_structured_output(JudgeVerdict).invoke(prompt)
         except Exception as exc:
-            raise AgentModelExecutionError("judge model invocation failed") from exc
+            raise AgentModelExecutionError(
+                model_error_message("judge model invocation failed", exc)
+            ) from exc
 
         if verdict.category != eval_case.category:
             raise AgentModelExecutionError("judge model returned the wrong category")

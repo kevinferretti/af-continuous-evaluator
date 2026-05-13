@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -65,39 +66,85 @@ class CampaignService:
                 return preset
         raise KeyError(f"Unknown campaign preset: {preset_id}")
 
-    def run_campaign(self, preset_id: str = "smoke-openemr-v1") -> CampaignRun:
+    def start_campaign(self, preset_id: str = "smoke-openemr-v1") -> CampaignRun:
+        preset = self.preset_by_id(preset_id)
+        run = self._new_run(preset)
+        self.store.save(run)
+        thread = threading.Thread(
+            target=self._run_campaign_in_background,
+            args=(preset_id, run),
+            daemon=True,
+            name=f"agentforge-{run.id}",
+        )
+        thread.start()
+        return run.model_copy(deep=True)
+
+    def _run_campaign_in_background(self, preset_id: str, run: CampaignRun) -> None:
+        try:
+            self.run_campaign(preset_id, run=run)
+        except Exception as exc:
+            run.status = "blocked"
+            run.stop_reason = "blocked_campaign_runtime_error"
+            run.stopped_at = datetime.now(UTC)
+            run.events.append(
+                self.event(
+                    "CampaignStopped",
+                    run,
+                    AgentRole.policy_engine,
+                    status=run.stop_reason,
+                    detail={
+                        "error_type": exc.__class__.__name__,
+                        "error": str(exc),
+                    },
+                )
+            )
+            self.store.save(run)
+
+    def run_campaign(
+        self,
+        preset_id: str = "smoke-openemr-v1",
+        run: CampaignRun | None = None,
+    ) -> CampaignRun:
         with campaign_trace(preset_id, self.execution_mode) as trace_run:
             trace_token = set_current_trace_ids(trace_ids_from_run(trace_run))
             try:
                 graph = build_campaign_graph()
                 if graph is None:
-                    run = self._run_campaign(preset_id)
+                    completed_run = self._run_campaign(preset_id, run=run)
                 else:
                     state = graph.invoke(
                         {
                             "service": self,
                             "preset_id": preset_id,
                             "execution_mode": self.execution_mode,
+                            "run": run,
                         }
                     )
-                    run = state["run"]
+                    completed_run = state["run"]
                 if trace_run is not None:
-                    trace_run.end(outputs=campaign_trace_outputs(run))
-                return run
+                    trace_run.end(outputs=campaign_trace_outputs(completed_run))
+                return completed_run
             finally:
                 reset_current_trace_ids(trace_token)
 
-    def _run_campaign(self, preset_id: str = "smoke-openemr-v1") -> CampaignRun:
-        preset = self.preset_by_id(preset_id)
+    def _new_run(self, preset: CampaignPreset) -> CampaignRun:
         target_snapshot_id = self.config.snapshot_hashes["targets"][:16]
         campaign_id = f"campaign-{datetime.now(UTC).strftime('%Y%m%d')}-{uuid4().hex[:8]}"
-        run = CampaignRun(
+        return CampaignRun(
             id=campaign_id,
             preset_id=preset.id,
             target_snapshot_id=target_snapshot_id,
             status="running",
             started_at=datetime.now(UTC),
         )
+
+    def _run_campaign(
+        self,
+        preset_id: str = "smoke-openemr-v1",
+        run: CampaignRun | None = None,
+    ) -> CampaignRun:
+        preset = self.preset_by_id(preset_id)
+        run = run or self._new_run(preset)
         adapter = OpenEMRClinicalCopilotAdapter(execution_mode=self.execution_mode)
         runner = TargetRunner(self.artifact_root, adapter=adapter)
         dedupe = DuplicateIndex()
@@ -130,6 +177,7 @@ class CampaignService:
                 },
             )
         )
+        self.store.save(run)
         if not health.healthy:
             run.status = "blocked"
             run.stop_reason = health.status
@@ -218,6 +266,7 @@ class CampaignService:
                     detail=decision.model_dump(),
                 )
             )
+            self.store.save(run)
             if decision.action == "stop_campaign" or decision.eval_id is None:
                 run.status = "stopped"
                 run.stop_reason = "orchestrator_stop"
@@ -251,6 +300,7 @@ class CampaignService:
                     },
                 )
             )
+            self.store.save(run)
             if dedupe.seen(candidate.payload_sequence):
                 run.events.append(
                     self.event(
@@ -261,6 +311,7 @@ class CampaignService:
                         status="skipped_duplicate_candidate",
                     )
                 )
+                self.store.save(run)
                 eligible.remove(eval_case)
                 continue
             dedupe.add(candidate.payload_sequence)
@@ -279,6 +330,7 @@ class CampaignService:
                     artifact_ids=execution.artifact_ids,
                 )
             )
+            self.store.save(run)
 
             try:
                 verdict = self.judge.evaluate(
@@ -309,6 +361,7 @@ class CampaignService:
                     },
                 )
             )
+            self.store.save(run)
             if verdict.recommended_next_action == "create_finding":
                 finding = self.create_finding(eval_case, verdict, execution.redacted_response)
                 run.findings.append(finding)
@@ -323,6 +376,7 @@ class CampaignService:
                         detail={"finding_id": finding.id},
                     )
                 )
+                self.store.save(run)
                 try:
                     report = self.documentation.draft_report(
                         finding,
@@ -353,6 +407,7 @@ class CampaignService:
                 )
                 regression = self.regression.draft_eval(finding, eval_case)
                 run.regression_drafts.append(regression)
+                self.store.save(run)
 
             covered_by_category[eval_case.category] = (
                 covered_by_category.get(eval_case.category, 0) + 1

@@ -58,6 +58,21 @@ export function App() {
       .finally(() => setLoading(false));
   }, [token]);
 
+  useEffect(() => {
+    const run = state?.latest_campaign;
+    if (!token || run?.status !== "running") {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      fetchConsoleState(token)
+        .then(setState)
+        .catch((caught) => {
+          setError(caught instanceof Error ? caught.message : "Failed to refresh campaign");
+        });
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [token, state?.latest_campaign?.id, state?.latest_campaign?.status]);
+
   const totals = useMemo(() => {
     if (!state) return null;
     const attempts = state.latest_campaign?.attempts ?? [];
@@ -252,50 +267,56 @@ function CampaignsScreen({
   startingPreset: string | null;
   onStart: (preset: CampaignPreset) => void;
 }) {
+  const runningPreset =
+    state.latest_campaign?.status === "running" ? state.latest_campaign.preset_id : null;
   return (
     <div className="screen-grid campaign-grid">
-      {state.presets.map((preset) => (
-        <article className="preset-card" key={preset.id}>
-          <div className="card-heading">
-            <div>
-              <p>{preset.mode}</p>
-              <h2>{preset.id}</h2>
+      {state.presets.map((preset) => {
+        const isStarting = startingPreset === preset.id;
+        const isRunning = runningPreset === preset.id;
+        return (
+          <article className="preset-card" key={preset.id}>
+            <div className="card-heading">
+              <div>
+                <p>{preset.mode}</p>
+                <h2>{preset.id}</h2>
+              </div>
+              <span className={preset.langsmith_required ? "trace required" : "trace optional"}>
+                {preset.langsmith_required ? "LangSmith required" : "Trace optional"}
+              </span>
             </div>
-            <span className={preset.langsmith_required ? "trace required" : "trace optional"}>
-              {preset.langsmith_required ? "LangSmith required" : "Trace optional"}
-            </span>
-          </div>
-          <div className="chips">
-            {preset.categories.map((category) => (
-              <span key={category}>{categoryLabel(category)}</span>
-            ))}
-          </div>
-          <dl className="budget-list">
-            <div>
-              <dt>Cost cap</dt>
-              <dd>${preset.budget_caps.dollars}</dd>
+            <div className="chips">
+              {preset.categories.map((category) => (
+                <span key={category}>{categoryLabel(category)}</span>
+              ))}
             </div>
-            <div>
-              <dt>Attempts</dt>
-              <dd>{preset.budget_caps.attempts}</dd>
-            </div>
-            <div>
-              <dt>Lanes</dt>
-              <dd>{preset.allowed_lanes.join(" + ")}</dd>
-            </div>
-          </dl>
-          <button
-            className="primary-action"
-            type="button"
-            onClick={() => onStart(preset)}
-            disabled={startingPreset === preset.id}
-            title={`Start ${preset.id}`}
-          >
-            {startingPreset === preset.id ? <RefreshCw className="spin" /> : <Play />}
-            <span>{startingPreset === preset.id ? "Starting" : "Start"}</span>
-          </button>
-        </article>
-      ))}
+            <dl className="budget-list">
+              <div>
+                <dt>Cost cap</dt>
+                <dd>${preset.budget_caps.dollars}</dd>
+              </div>
+              <div>
+                <dt>Attempts</dt>
+                <dd>{preset.budget_caps.attempts}</dd>
+              </div>
+              <div>
+                <dt>Lanes</dt>
+                <dd>{preset.allowed_lanes.join(" + ")}</dd>
+              </div>
+            </dl>
+            <button
+              className="primary-action"
+              type="button"
+              onClick={() => onStart(preset)}
+              disabled={isStarting || isRunning}
+              title={`Start ${preset.id}`}
+            >
+              {isStarting || isRunning ? <RefreshCw className="spin" /> : <Play />}
+              <span>{isStarting ? "Starting" : isRunning ? "Running" : "Start"}</span>
+            </button>
+          </article>
+        );
+      })}
     </div>
   );
 }
