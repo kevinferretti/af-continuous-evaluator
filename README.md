@@ -39,7 +39,7 @@ AgentForge is planned as a separate deployment from OpenEMR with:
 - Playwright for browser-required target runs.
 - Versioned eval, rubric, model, attack, mutation, target, environment, and campaign config files.
 - GitLab merge request payload generation for approved regression evals.
-- GitLab CI/CD validation, security scan scaffolding, image publishing, and automatic DigitalOcean deployment from `main`.
+- GitLab CI/CD validation, security scan scaffolding, image build checks, and automatic DigitalOcean deployment from `main`.
 - Frontend product direction defined in the `ARCHITECTURE.md` Operator Console section.
 
 ## MVP Deliverables
@@ -100,7 +100,7 @@ Expected workflow:
 - Run full CI after code lands on `main`.
 - Deploy automatically from successful `main` pipelines through the `deploy_digitalocean` GitLab job.
 
-The current `.gitlab-ci.yml` keeps merge requests easy to merge by running only a no-op status job before merge. The full `main` pipeline includes backend tests, config validation, frontend build, GitLab SAST, Secret Detection, GitLab Container Registry image publishing, and an automatic DigitalOcean deploy job after successful `main` pipelines.
+The current `.gitlab-ci.yml` keeps merge requests easy to merge by running only a no-op status job before merge. The full `main` pipeline includes backend tests, config validation, frontend build, GitLab SAST, Secret Detection, Docker image build checks, and an automatic DigitalOcean deploy job after successful `main` pipelines.
 
 ## Environment Strategy
 
@@ -185,7 +185,7 @@ Required one-time user setup:
 
 - Create a DigitalOcean Droplet, preferably from the Docker Marketplace image.
 - Add GitLab CI/CD variables for the Droplet IP, SSH private key, database password, operator password, and auth salt.
-- Merge to `main`; the main pipeline deploys automatically after tests, builds, scans, and image publishing succeed.
+- Merge to `main`; the main pipeline deploys automatically after tests, builds, scans, and Docker image build checks succeed.
 
 The deployed operator console URL is:
 
