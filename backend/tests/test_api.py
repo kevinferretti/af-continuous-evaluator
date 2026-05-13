@@ -1,3 +1,5 @@
+from time import monotonic, sleep
+
 from agentforge.main import app, get_service, get_store
 from fake_models import FakeChatModel
 from fastapi.testclient import TestClient
@@ -28,13 +30,22 @@ def test_api_operator_console_and_campaign_start(monkeypatch) -> None:
     )
     assert response.status_code == 200
     run = response.json()
-    assert run["attempts"]
-    assert run["findings"]
+    assert run["status"] == "running"
+    assert run["attempts"] == []
+
+    deadline = monotonic() + 5
+    latest = client.get("/api/campaigns/latest", headers=headers).json()
+    while latest["status"] == "running" and monotonic() < deadline:
+        sleep(0.05)
+        latest = client.get("/api/campaigns/latest", headers=headers).json()
+
+    assert latest["attempts"]
+    assert latest["findings"]
 
     console = client.get("/api/operator-console", headers=headers).json()
     assert console["presets"]
     assert console["evals"]
-    assert console["latest_campaign"]["id"] == run["id"]
+    assert console["latest_campaign"]["id"] == latest["id"]
 
 
 def test_api_uses_deployed_execution_mode(monkeypatch) -> None:

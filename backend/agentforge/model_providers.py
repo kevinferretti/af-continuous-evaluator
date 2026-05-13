@@ -42,8 +42,8 @@ def build_chat_model(profile: dict[str, Any]):
     kwargs: dict[str, Any] = {
         "model": profile["model"],
         "api_key": os.getenv(profile["env_key"]),
-        "timeout": 30,
-        "max_retries": 1,
+        "timeout": profile.get("timeout_seconds", 60),
+        "max_retries": profile.get("max_retries", 1),
         "use_responses_api": True,
     }
     if profile.get("reasoning_effort"):

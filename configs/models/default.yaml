@@ -19,6 +19,8 @@ profiles:
     env_key: OPENAI_API_KEY
     role: red_team
     reasoning_effort: low
+    timeout_seconds: 60
+    max_retries: 1
     structured_output: true
   openai-primary-judge-gpt5-v1:
     provider: openai
@@ -26,6 +28,8 @@ profiles:
     env_key: OPENAI_API_KEY
     role: judge
     reasoning_effort: high
+    timeout_seconds: 180
+    max_retries: 1
     structured_output: true
     use_for:
       - canonical_pass_fail_verdict
@@ -36,6 +40,8 @@ profiles:
     env_key: OPENAI_API_KEY
     role: documentation
     reasoning_effort: low
+    timeout_seconds: 90
+    max_retries: 1
     structured_output: true
   openai-router-gpt5-nano-v1:
     provider: openai
@@ -43,6 +49,8 @@ profiles:
     env_key: OPENAI_API_KEY
     role: orchestrator
     reasoning_effort: low
+    timeout_seconds: 60
+    max_retries: 1
     structured_output: true
 fallback_profiles:
   mistral-large-judge-v1:

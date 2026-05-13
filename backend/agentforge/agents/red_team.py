@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from agentforge.agents.errors import AgentModelExecutionError
+from agentforge.agents.errors import AgentModelExecutionError, model_error_message
 from agentforge.models import AttackCandidate, EvalDefinition
 from agentforge.services.dedupe import payload_hash
 from pydantic import BaseModel, Field
@@ -50,7 +50,9 @@ class RedTeamAgent:
         try:
             output = model.with_structured_output(RedTeamModelOutput).invoke(prompt)
         except Exception as exc:
-            raise AgentModelExecutionError("red team model invocation failed") from exc
+            raise AgentModelExecutionError(
+                model_error_message("red team model invocation failed", exc)
+            ) from exc
 
         payloads = [
             payload.strip()
