@@ -69,7 +69,7 @@ frontend_build:
   - npm ci
   - npm run build
 
-publish_api_image:
+api_image_build_check:
   stage: build
   image:
     name: gcr.io/kaniko-project/executor:v1.23.2-debug
@@ -77,11 +77,9 @@ publish_api_image:
   rules:
   - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
-  - mkdir -p /kaniko/.docker
-  - echo "{\"auths\":{\"${CI_REGISTRY}\":{\"username\":\"${CI_REGISTRY_USER}\",\"password\":\"${CI_REGISTRY_PASSWORD}\"}}}" > /kaniko/.docker/config.json
-  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" --destination "${CI_REGISTRY_IMAGE}/agentforge-api:${CI_COMMIT_SHA}" --destination "${CI_REGISTRY_IMAGE}/agentforge-api:latest"
+  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" --destination agentforge-api:ci --no-push
 
-publish_web_image:
+web_image_build_check:
   stage: build
   image:
     name: gcr.io/kaniko-project/executor:v1.23.2-debug
@@ -89,16 +87,14 @@ publish_web_image:
   rules:
   - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
-  - mkdir -p /kaniko/.docker
-  - echo "{\"auths\":{\"${CI_REGISTRY}\":{\"username\":\"${CI_REGISTRY_USER}\",\"password\":\"${CI_REGISTRY_PASSWORD}\"}}}" > /kaniko/.docker/config.json
-  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/frontend/Dockerfile" --destination "${CI_REGISTRY_IMAGE}/agentforge-web:${CI_COMMIT_SHA}" --destination "${CI_REGISTRY_IMAGE}/agentforge-web:latest"
+  - /kaniko/executor --context "dir://${CI_PROJECT_DIR}" --dockerfile "${CI_PROJECT_DIR}/frontend/Dockerfile" --destination agentforge-web:ci --no-push
 
 deploy_digitalocean:
   stage: deploy
   image: alpine:3.20
   needs:
-  - publish_api_image
-  - publish_web_image
+  - api_image_build_check
+  - web_image_build_check
   rules:
   - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   environment:
@@ -118,10 +114,10 @@ deploy_digitalocean:
   - ssh-keyscan -H "$DIGITALOCEAN_HOST" >> ~/.ssh/known_hosts
   script:
   - ssh root@"$DIGITALOCEAN_HOST" "mkdir -p /opt/agentforge"
-  - scp docker-compose.prod.yml root@"$DIGITALOCEAN_HOST":/opt/agentforge/docker-compose.yml
+  - tar --exclude=.git --exclude=.venv --exclude=.pytest_cache --exclude=.ruff_cache --exclude=frontend/node_modules --exclude=frontend/dist --exclude=artifacts --exclude='gl-*-report.json' -czf /tmp/agentforge-release.tar.gz .
+  - scp /tmp/agentforge-release.tar.gz root@"$DIGITALOCEAN_HOST":/opt/agentforge/release.tar.gz
   - |
     cat > deploy.env <<EOF
-    CI_REGISTRY_IMAGE=${CI_REGISTRY_IMAGE}
     IMAGE_TAG=${CI_COMMIT_SHA}
     AGENTFORGE_ENV=deployed
     POSTGRES_DB=agentforge
@@ -142,6 +138,7 @@ deploy_digitalocean:
     GITLAB_PROJECT_PATH=${GITLAB_PROJECT_PATH}
     GITLAB_DEFAULT_BRANCH=${GITLAB_DEFAULT_BRANCH:-main}
     EOF
-  - scp deploy.env root@"$DIGITALOCEAN_HOST":/opt/agentforge/.env
-  - ssh root@"$DIGITALOCEAN_HOST" "cd /opt/agentforge && docker login -u '${CI_REGISTRY_USER}' -p '${CI_REGISTRY_PASSWORD}' '${CI_REGISTRY}' && docker compose pull && docker compose up -d --remove-orphans && docker image prune -f"
+  - ssh root@"$DIGITALOCEAN_HOST" "rm -rf /opt/agentforge/app && mkdir -p /opt/agentforge/app && tar -xzf /opt/agentforge/release.tar.gz -C /opt/agentforge/app"
+  - scp deploy.env root@"$DIGITALOCEAN_HOST":/opt/agentforge/app/.env
+  - ssh root@"$DIGITALOCEAN_HOST" "cd /opt/agentforge/app && docker compose -f docker-compose.prod.yml pull agentforge-postgres && docker compose -f docker-compose.prod.yml up -d --build --remove-orphans && docker image prune -f"
   - curl --fail --retry 12 --retry-delay 5 "http://${DIGITALOCEAN_HOST}/healthz"

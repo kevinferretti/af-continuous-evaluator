@@ -5,7 +5,7 @@ This deployment path runs AgentForge on one public DigitalOcean Droplet with Doc
 - Caddy serves the built React operator console on port 80.
 - Caddy proxies `/api/*` and `/healthz` to the private FastAPI container.
 - Postgres and the API are reachable only on the Docker network.
-- GitLab CI builds images, pushes them to the GitLab Container Registry, then deploys over SSH.
+- GitLab CI validates the source, copies it to the Droplet, then builds and deploys images on the Droplet over SSH.
 
 ## One-Time DigitalOcean Setup
 
@@ -61,10 +61,10 @@ Use values without spaces or shell metacharacters for the required passwords/sal
 ## Deploy
 
 1. Merge the deployment branch into `main`.
-2. Wait for the `main` pipeline to test, build, scan, and publish:
+2. Wait for the `main` pipeline to test, build, scan, and run image build checks:
    - `agentforge-api`
    - `agentforge-web`
-3. The `deploy_digitalocean` job runs automatically after tests, builds, scans, and image publishing succeed.
+3. The `deploy_digitalocean` job runs automatically after tests, builds, scans, and image build checks succeed.
 4. Check:
 
 ```bash

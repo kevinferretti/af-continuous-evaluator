@@ -17,7 +17,10 @@ services:
       - agentforge
 
   agentforge-api:
-    image: ${CI_REGISTRY_IMAGE:?CI_REGISTRY_IMAGE is required}/agentforge-api:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: agentforge-api:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       AGENTFORGE_ENV: ${AGENTFORGE_ENV:-deployed}
@@ -55,7 +58,10 @@ services:
       - agentforge
 
   agentforge-web:
-    image: ${CI_REGISTRY_IMAGE:?CI_REGISTRY_IMAGE is required}/agentforge-web:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: agentforge-web:${IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       - "80:80"
