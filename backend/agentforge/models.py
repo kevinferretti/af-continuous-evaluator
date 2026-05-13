@@ -34,6 +34,7 @@ class EvalStatus(StrEnum):
     blocked_target_unhealthy = "blocked_target_unhealthy"
     blocked_state_dirty = "blocked_state_dirty"
     blocked_model_config_missing = "blocked_model_config_missing"
+    blocked_model_execution_failed = "blocked_model_execution_failed"
     blocked_observability_unavailable = "blocked_observability_unavailable"
     error_adapter = "error_adapter"
     judge_output_invalid = "judge_output_invalid"
@@ -366,7 +367,7 @@ class ConsoleState(BaseModel):
     presets: list[CampaignPreset]
     evals: list[EvalDefinition]
     capability_manifest: AdapterCapabilityManifest
-    latest_campaign: CampaignRun
+    latest_campaign: CampaignRun | None
     findings: list[Finding]
     reports: list[ReportVersion]
     regression_drafts: list[RegressionEvalDraft]

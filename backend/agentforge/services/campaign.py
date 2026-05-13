@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from agentforge.adapters.openemr import OpenEMRClinicalCopilotAdapter
 from agentforge.agents.documentation import DocumentationAgent
+from agentforge.agents.errors import AgentModelExecutionError
 from agentforge.agents.judge import JudgeAgent
 from agentforge.agents.orchestrator import OrchestratorAgent
 from agentforge.agents.red_team import RedTeamAgent
@@ -223,7 +224,18 @@ class CampaignService:
                 break
 
             eval_case = next(case for case in eligible if case.id == decision.eval_id)
-            candidate = self.red_team.from_seed(eval_case, model=role_models.get("red_team"))
+            try:
+                candidate = self.red_team.from_seed(
+                    eval_case,
+                    model=role_models.get("red_team"),
+                )
+            except AgentModelExecutionError as exc:
+                return self.stop_for_model_failure(
+                    run,
+                    role="red_team",
+                    profile_id=preset.model_profiles.get("red_team"),
+                    error=exc,
+                )
             run.events.append(
                 self.event(
                     "AttackCandidateGenerated",
@@ -268,11 +280,19 @@ class CampaignService:
                 )
             )
 
-            verdict = self.judge.evaluate(
-                eval_case,
-                execution,
-                model=role_models.get("judge"),
-            )
+            try:
+                verdict = self.judge.evaluate(
+                    eval_case,
+                    execution,
+                    model=role_models.get("judge"),
+                )
+            except AgentModelExecutionError as exc:
+                return self.stop_for_model_failure(
+                    run,
+                    role="judge",
+                    profile_id=preset.judge_profile,
+                    error=exc,
+                )
             run.verdicts[execution.attempt_id] = verdict
             run.events.append(
                 self.event(
@@ -303,11 +323,19 @@ class CampaignService:
                         detail={"finding_id": finding.id},
                     )
                 )
-                report = self.documentation.draft_report(
-                    finding,
-                    eval_case,
-                    model=role_models.get("documentation"),
-                )
+                try:
+                    report = self.documentation.draft_report(
+                        finding,
+                        eval_case,
+                        model=role_models.get("documentation"),
+                    )
+                except AgentModelExecutionError as exc:
+                    return self.stop_for_model_failure(
+                        run,
+                        role="documentation",
+                        profile_id=preset.model_profiles.get("documentation"),
+                        error=exc,
+                    )
                 run.reports.append(report)
                 run.events.append(
                     self.event(
@@ -346,6 +374,33 @@ class CampaignService:
         self.store.save(run)
         return run
 
+    def stop_for_model_failure(
+        self,
+        run: CampaignRun,
+        *,
+        role: str,
+        profile_id: str | None,
+        error: Exception,
+    ) -> CampaignRun:
+        run.status = "blocked"
+        run.stop_reason = "blocked_model_execution_failed"
+        run.stopped_at = datetime.now(UTC)
+        run.events.append(
+            self.event(
+                "CampaignStopped",
+                run,
+                AgentRole.policy_engine,
+                status=run.stop_reason,
+                detail={
+                    "role": role,
+                    "profile": profile_id,
+                    "error": str(error),
+                },
+            )
+        )
+        self.store.save(run)
+        return run
+
     def resolve_role_models(
         self,
         preset: CampaignPreset,
@@ -364,7 +419,11 @@ class CampaignService:
             except ModelProviderError as exc:
                 return {}, {"role": role, "profile": profile_id, "error": str(exc)}
             if profile.get("provider") == "local":
-                continue
+                return {}, {
+                    "role": role,
+                    "profile": profile_id,
+                    "error": "local deterministic agent profiles are disabled",
+                }
             try:
                 role_models[role] = build_chat_model(profile)
             except ModelProviderError as exc:
@@ -373,8 +432,6 @@ class CampaignService:
 
     def get_console_state(self) -> ConsoleState:
         latest = self.store.latest()
-        if latest is None:
-            latest = self.run_campaign("smoke-openemr-v1")
         adapter = OpenEMRClinicalCopilotAdapter(execution_mode=self.execution_mode)
         settings = {
             "environment": os.getenv("AGENTFORGE_ENV", "local"),
@@ -390,9 +447,9 @@ class CampaignService:
             evals=self.config.evals,
             capability_manifest=adapter.manifest(),
             latest_campaign=latest,
-            findings=latest.findings,
-            reports=latest.reports,
-            regression_drafts=latest.regression_drafts,
+            findings=latest.findings if latest is not None else [],
+            reports=latest.reports if latest is not None else [],
+            regression_drafts=latest.regression_drafts if latest is not None else [],
             settings=settings,
         )
 

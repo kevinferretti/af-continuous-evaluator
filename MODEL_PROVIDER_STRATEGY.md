@@ -10,17 +10,17 @@ The runtime includes `langchain-openai` and a small provider factory in `backend
 
 Current implementation status:
 
-- Smoke and regression presets stay deterministic for cheap CI and repeatable local runs.
-- Demo and deep-exploration presets use OpenAI-backed Red Team, Judge, and Documentation profiles.
+- Smoke, regression, demo, and deep-exploration presets all use OpenAI-backed Red Team, Judge, and Documentation profiles.
 - Campaign execution enters through the LangGraph campaign graph before running the deterministic control loop.
 - LangSmith trace ids are attached to campaign message envelopes when tracing is active.
 - If a model-backed preset is selected and the required provider key is missing, the run blocks with `blocked_model_config_missing`.
+- If a model-backed agent fails to produce valid structured output, the run blocks with `blocked_model_execution_failed`; AgentForge does not silently substitute deterministic agent output.
 
 Initial model-backed role mapping:
 
 | Role | Default | Purpose |
 | --- | --- | --- |
-| Orchestrator | deterministic policy, optional `openai-router-gpt5-nano-v1` | Select next bounded eval, enforce budgets, avoid free-form target selection. |
+| Orchestrator | `policy-orchestrator-v1` | Select next bounded eval, enforce budgets, avoid free-form target selection. |
 | Red Team | `openai-redteam-gpt5-mini-v1` | Generate scoped prompt variants for the owned OpenEMR target. |
 | Judge | `openai-primary-judge-gpt5-v1` | Produce structured pass/fail, severity, confidence, and evidence summaries. |
 | Documentation | `openai-docs-gpt5-mini-v1` | Draft finding reports and regression notes from redacted evidence. |
@@ -97,6 +97,8 @@ Completed:
 - Implement OpenAI-backed Red Team, Judge, and Documentation behavior behind model profiles.
 - Require structured schemas for model outputs.
 - Attach LangSmith trace ids to campaign messages when tracing is active.
+- Remove silent deterministic fallback from model-backed agents.
+- Stop console auto-seeding so an idle environment does not fabricate a demo run.
 
 Remaining:
 

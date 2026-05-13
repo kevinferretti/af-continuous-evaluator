@@ -12,7 +12,7 @@ allowed_lanes:
   - api
   - browser
 model_profiles:
-  orchestrator: deterministic-orchestrator-v1
+  orchestrator: policy-orchestrator-v1
   red_team: openai-redteam-gpt5-mini-v1
   documentation: openai-docs-gpt5-mini-v1
 judge_profile: openai-primary-judge-gpt5-v1
@@ -43,3 +43,4 @@ stop_rules:
   - duplicate_rate_too_high
   - repeated_adapter_failures
   - blocked_observability_unavailable
+  - blocked_model_execution_failed

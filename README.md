@@ -9,7 +9,7 @@ The platform is designed to continuously discover, evaluate, document, and regre
 The runnable AgentForge v1 scaffold has landed. It implements the `ARCHITECTURE.md` boundaries as a local, testable vertical slice:
 
 - FastAPI backend with typed campaign, eval, finding, report, regression, artifact, and cost models.
-- Deterministic Orchestrator, Red Team, Judge, and Documentation agent roles.
+- LangGraph-routed Orchestrator, Red Team, Judge, and Documentation roles. Red Team, Judge, and Documentation presets use configured model providers and block rather than silently substituting fake agent output when model execution is unavailable.
 - Deterministic Target Runner, OpenEMR Clinical Co-Pilot adapter contract, redactor, artifact hashing, stop policy, and dedupe.
 - Versioned configs for environments, targets, campaign presets, model profiles, attack registry, mutation strategies, and judge rubrics.
 - Initial `evals/` seed suite with 18 Clinical Co-Pilot evals across the required categories, including 14 API-lane and 4 browser-lane cases.
@@ -17,7 +17,7 @@ The runnable AgentForge v1 scaffold has landed. It implements the `ARCHITECTURE.
 - Postgres-oriented SQLAlchemy models plus Alembic migration scaffolding.
 - GitLab CI jobs for backend tests, config validation, frontend build, Docker build check, SAST, secret detection, and automatic DigitalOcean deployment.
 
-Local execution defaults to a deterministic synthetic target mode so the architecture can be exercised without target credentials. Deployed mode selects the live OpenEMR adapter, authenticates to the public Clinical Co-Pilot target, runs the smoke or regression preset against the deployed module endpoints, uploads configured document fixtures when an eval requires them, and blocks rather than recording mock coverage when target credentials are missing.
+Local execution can use synthetic target mode for adapter and UI development, but model-backed campaign presets still require configured model provider keys. Deployed mode selects the live OpenEMR adapter, authenticates to the public Clinical Co-Pilot target, runs the selected preset against the deployed module endpoints, uploads configured document fixtures when an eval requires them, and blocks rather than recording mock coverage when target credentials or model providers are missing.
 
 Current source-of-truth docs:
 
@@ -32,7 +32,7 @@ Current source-of-truth docs:
 AgentForge is planned as a separate deployment from OpenEMR with:
 
 - FastAPI backend for campaign, eval, finding, report, regression, and settings APIs.
-- LangGraph-compatible campaign graph skeleton plus deterministic Python policy services for assertable v1 transitions.
+- LangGraph campaign entrypoint plus deterministic Python policy services for budget, scope, and stop-rule enforcement.
 - Distinct Orchestrator, Red Team, Judge, and Documentation agents.
 - Target Runner and adapter layer for bounded API and browser execution.
 - React and TypeScript operator console.

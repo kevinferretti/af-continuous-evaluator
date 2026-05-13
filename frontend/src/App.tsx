@@ -60,7 +60,7 @@ export function App() {
 
   const totals = useMemo(() => {
     if (!state) return null;
-    const attempts = state.latest_campaign.attempts;
+    const attempts = state.latest_campaign?.attempts ?? [];
     return {
       attempts: attempts.length,
       findings: state.findings.length,
@@ -302,6 +302,17 @@ function CampaignsScreen({
 
 function RunDetailScreen({ state }: { state: ConsoleState }) {
   const run = state.latest_campaign;
+  if (!run) {
+    return (
+      <section className="panel">
+        <div className="section-heading">
+          <h2>No Campaign Run Yet</h2>
+          <span>idle</span>
+        </div>
+        <p>Start a campaign to create the first run record.</p>
+      </section>
+    );
+  }
   return (
     <div className="split">
       <section className="panel">

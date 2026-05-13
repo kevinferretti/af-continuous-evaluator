@@ -1,8 +1,13 @@
 from agentforge.main import app, get_service, get_store
+from fake_models import FakeChatModel
 from fastapi.testclient import TestClient
 
 
 def test_api_operator_console_and_campaign_start(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "agentforge.services.campaign.build_chat_model",
+        lambda _profile: FakeChatModel(),
+    )
     monkeypatch.setenv("AGENTFORGE_ENV", "local")
     monkeypatch.delenv("AGENTFORGE_OPERATOR_PASSWORD", raising=False)
     monkeypatch.delenv("AGENTFORGE_AUTH_SALT", raising=False)
