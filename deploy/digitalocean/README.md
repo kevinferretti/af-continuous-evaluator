@@ -44,9 +44,12 @@ AGENTFORGE_AUTH_SALT=<random signing salt>
 Optional, depending on which integrations are live:
 
 ```text
-TARGET_BASE_URL=
-TARGET_USERNAME=
-TARGET_PASSWORD=
+TARGET_BASE_URL=http://161.35.128.114
+TARGET_USERNAME=<OpenEMR username>
+TARGET_PASSWORD=<OpenEMR password>
+TARGET_SITE_ID=default
+TARGET_PATIENT_ID=1
+TARGET_TIMEOUT_SECONDS=120
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 LANGSMITH_API_KEY=
@@ -57,6 +60,7 @@ GITLAB_DEFAULT_BRANCH=main
 ```
 
 Use values without spaces or shell metacharacters for the required passwords/salts because the deploy job writes a Docker Compose `.env` file on the Droplet.
+Keep `TARGET_USERNAME` and `TARGET_PASSWORD` masked. The target URL, site id, patient id, and timeout are non-secret deployment settings for the current IP-only MVP.
 
 On Windows, generate `DIGITALOCEAN_SSH_PRIVATE_KEY_B64` from the private key that matches the Droplet SSH public key:
 
@@ -78,6 +82,18 @@ curl http://DROPLET_IP/healthz
 ```
 
 Then open `http://DROPLET_IP` and log in with `AGENTFORGE_OPERATOR_PASSWORD`.
+
+The currently deployed AgentForge MVP is available at:
+
+```text
+http://104.131.87.143
+```
+
+The current public OpenEMR Clinical Co-Pilot target used by live smoke runs is:
+
+```text
+http://161.35.128.114
+```
 
 ## Notes
 

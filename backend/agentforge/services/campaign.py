@@ -88,6 +88,21 @@ class CampaignService:
                 detail={"adapter_health": health.details, "preset": preset.id},
             )
         )
+        if not health.healthy:
+            run.status = "blocked"
+            run.stop_reason = health.status
+            run.stopped_at = datetime.now(UTC)
+            run.events.append(
+                self.event(
+                    "CampaignStopped",
+                    run,
+                    AgentRole.policy_engine,
+                    status=run.stop_reason,
+                )
+            )
+            self.store.save(run)
+            return run
+
         if preset.langsmith_required and not os.getenv("LANGSMITH_API_KEY"):
             run.status = "blocked"
             run.stop_reason = "blocked_observability_unavailable"

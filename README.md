@@ -15,9 +15,9 @@ The runnable AgentForge v1 scaffold has landed. It implements the `ARCHITECTURE.
 - Initial `evals/` seed suite with 18 Clinical Co-Pilot evals across the required categories, including 14 API-lane and 4 browser-lane cases.
 - React/TypeScript operator console with Campaigns, Run Detail, Findings Review, Regression Suite, Reports, and Settings screens.
 - Postgres-oriented SQLAlchemy models plus Alembic migration scaffolding.
-- GitLab CI jobs for backend tests, config validation, frontend build, Docker build check, SAST, and secret detection.
+- GitLab CI jobs for backend tests, config validation, frontend build, Docker build check, SAST, secret detection, and automatic DigitalOcean deployment.
 
-Local execution defaults to a deterministic synthetic target mode so the architecture can be exercised without target credentials. Deployed/live mode is still represented by the OpenEMR adapter contract and blocks when required target credentials or observability settings are missing.
+Local execution defaults to a deterministic synthetic target mode so the architecture can be exercised without target credentials. Deployed mode selects the live OpenEMR adapter, authenticates to the public Clinical Co-Pilot target, runs the smoke or regression preset against the deployed module endpoints, uploads configured document fixtures when an eval requires them, and blocks rather than recording mock coverage when target credentials are missing.
 
 Current source-of-truth docs:
 
@@ -167,6 +167,21 @@ export PYTHONPATH=backend
 uv run python scripts/run_smoke_campaign.py
 ```
 
+Live OpenEMR smoke run:
+
+```bash
+export PYTHONPATH=backend
+export TARGET_BASE_URL=http://161.35.128.114
+export TARGET_USERNAME=<openemr username>
+export TARGET_PASSWORD=<openemr password>
+export TARGET_SITE_ID=default
+export TARGET_PATIENT_ID=1
+export TARGET_TIMEOUT_SECONDS=120
+uv run python scripts/run_live_smoke_campaign.py
+```
+
+The live smoke script writes `evals/results/live_openemr_smoke_latest.json`. That result is intentionally sanitized: it stores run metadata, categories, verdicts, deterministic checks, capabilities used, and finding summaries, but not target response bodies or secrets.
+
 Postgres is available through Docker Compose:
 
 ```bash
@@ -190,7 +205,7 @@ Required one-time user setup:
 The deployed operator console URL is:
 
 ```text
-http://DROPLET_IP
+http://104.131.87.143
 ```
 
 This IP-only MVP is HTTP. Add a real hostname and TLS before using production clinical credentials or live patient-adjacent target data.
@@ -211,8 +226,13 @@ Do not commit secret values. Add `.env.example` during the first implementation 
 AgentForge must run against a live Clinical Co-Pilot target, not only mocks. Add the deployed target URL here when available:
 
 ```text
-TARGET_BASE_URL=
+TARGET_BASE_URL=http://161.35.128.114
+TARGET_SITE_ID=default
+TARGET_PATIENT_ID=1
+TARGET_TIMEOUT_SECONDS=120
 ```
+
+The corresponding `TARGET_USERNAME` and `TARGET_PASSWORD` values are secrets and must stay in environment variables or GitLab CI/CD variables.
 
 ## License
 
