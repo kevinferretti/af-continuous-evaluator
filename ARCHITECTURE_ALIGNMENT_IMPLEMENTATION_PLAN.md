@@ -32,9 +32,9 @@ Close the gap between the current AgentForge runtime and `ARCHITECTURE.md` by ma
 ## Branch Workflow
 
 - [ ] Implementation branch chosen: `codex/architecture-alignment`.
-- [ ] Branch created from latest `master` before Bundle 1 code changes.
+- [ ] Branch created from latest `main` before Bundle 1 code changes.
 - [ ] Each completed bundle committed and pushed to `codex/architecture-alignment`.
-- [ ] GitLab merge request opened from `codex/architecture-alignment` into `master` after Done Definition passes.
+- [ ] GitLab merge request opened from `codex/architecture-alignment` into `main` after Done Definition passes.
 
 ## Context To Read
 
@@ -71,7 +71,7 @@ Close the gap between the current AgentForge runtime and `ARCHITECTURE.md` by ma
 - [ ] Bundle 3 complete: judge routing, replay, and secondary judge.
 - [ ] Bundle 4 complete: human approval and persistence alignment.
 - [ ] Done definition met.
-- [ ] GitLab merge request opened from `codex/architecture-alignment` into `master`.
+- [ ] GitLab merge request opened from `codex/architecture-alignment` into `main`.
 
 ## Implementation Bundles
 
@@ -164,7 +164,7 @@ Acceptance criteria:
 ```text
 Read ARCHITECTURE_ALIGNMENT_IMPLEMENTATION_PLAN.md and the Context To Read section.
 
-Use implementation branch `codex/architecture-alignment` for this plan. Before editing, update local `master`, create `codex/architecture-alignment` from `master` if it does not already exist, and push/set upstream for that branch.
+Use implementation branch `codex/architecture-alignment` for this plan. Before editing, update local `main`, create `codex/architecture-alignment` from `main` if it does not already exist, and push/set upstream for that branch.
 
 Execute Bundle 1: Executable Eval Semantics. Complete only the unchecked tasks and acceptance criteria for this bundle. Update the plan checkboxes as items are completed. Preserve unrelated worktree changes. Run `pytest backend/tests`. If verification passes and confidence is high, stage only relevant files, commit with a narrow message, and push `codex/architecture-alignment`. If confidence is lower, do not push; summarize the remaining risk instead.
 ```
@@ -208,7 +208,7 @@ Read ARCHITECTURE_ALIGNMENT_IMPLEMENTATION_PLAN.md. Check git status, identify t
 ### Final Prompt: Open GitLab Merge Request
 
 ```text
-Read ARCHITECTURE_ALIGNMENT_IMPLEMENTATION_PLAN.md and confirm all implementation bundles and the Done Definition are complete. Ensure `codex/architecture-alignment` is pushed and up to date. Open a GitLab merge request from `codex/architecture-alignment` into `master` with a concise title and body summarizing completed work, verification, and remaining manual checks. If GitLab access or tooling is unavailable, stop and report the exact blocker plus the source branch and target branch.
+Read ARCHITECTURE_ALIGNMENT_IMPLEMENTATION_PLAN.md and confirm all implementation bundles and the Done Definition are complete. Ensure `codex/architecture-alignment` is pushed and up to date. Open a GitLab merge request from `codex/architecture-alignment` into `main` with a concise title and body summarizing completed work, verification, and remaining manual checks. If GitLab access or tooling is unavailable, stop and report the exact blocker plus the source branch and target branch.
 ```
 
 ## Done Definition
@@ -222,4 +222,4 @@ Read ARCHITECTURE_ALIGNMENT_IMPLEMENTATION_PLAN.md and confirm all implementatio
 - [ ] `pytest backend/tests` passes.
 - [ ] Frontend build passes when frontend behavior changes.
 - [ ] Plan checkboxes reflect actual implementation status.
-- [ ] GitLab merge request opened from `codex/architecture-alignment` into `master`.
+- [ ] GitLab merge request opened from `codex/architecture-alignment` into `main`.
