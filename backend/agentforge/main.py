@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -31,7 +32,14 @@ def get_store() -> InMemoryCampaignStore:
 
 @lru_cache
 def get_service() -> CampaignService:
-    return CampaignService(load_config(), get_store())
+    config = load_config()
+    environment = os.getenv("AGENTFORGE_ENV", "local")
+    profile = config.environments.get(environment, config.environments["local"])
+    execution_mode = os.getenv(
+        "AGENTFORGE_EXECUTION_MODE",
+        profile.get("execution_mode", "synthetic"),
+    )
+    return CampaignService(config, get_store(), execution_mode=execution_mode)
 
 
 app = FastAPI(title="AgentForge Continuous Evaluator", version="0.1.0")

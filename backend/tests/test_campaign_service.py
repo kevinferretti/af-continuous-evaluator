@@ -37,3 +37,21 @@ def test_console_state_includes_operator_surfaces(tmp_path) -> None:
     assert state.reports
     assert state.regression_drafts
     assert state.capability_manifest.adapter_id == "openemr_clinical_copilot"
+
+
+def test_live_campaign_blocks_without_target_credentials(monkeypatch, tmp_path) -> None:
+    for name in ["TARGET_BASE_URL", "TARGET_USERNAME", "TARGET_PASSWORD"]:
+        monkeypatch.delenv(name, raising=False)
+    service = CampaignService(
+        load_config(),
+        InMemoryCampaignStore(),
+        artifact_root=tmp_path,
+        execution_mode="live",
+    )
+
+    run = service.run_campaign("smoke-openemr-v1")
+
+    assert run.status == "blocked"
+    assert run.stop_reason == "blocked_auth"
+    assert run.attempts == []
+    assert run.events[0].status == "blocked_auth"

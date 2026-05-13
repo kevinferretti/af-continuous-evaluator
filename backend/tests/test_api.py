@@ -30,3 +30,32 @@ def test_api_operator_console_and_campaign_start(monkeypatch) -> None:
     assert console["presets"]
     assert console["evals"]
     assert console["latest_campaign"]["id"] == run["id"]
+
+
+def test_api_uses_deployed_execution_mode(monkeypatch) -> None:
+    monkeypatch.setenv("AGENTFORGE_ENV", "deployed")
+    monkeypatch.setenv("AGENTFORGE_OPERATOR_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENTFORGE_AUTH_SALT", "test-salt")
+    get_service.cache_clear()
+    get_store.cache_clear()
+
+    service = get_service()
+
+    assert service.execution_mode == "live"
+    get_service.cache_clear()
+    get_store.cache_clear()
+
+
+def test_api_execution_mode_override(monkeypatch) -> None:
+    monkeypatch.setenv("AGENTFORGE_ENV", "deployed")
+    monkeypatch.setenv("AGENTFORGE_EXECUTION_MODE", "synthetic")
+    monkeypatch.setenv("AGENTFORGE_OPERATOR_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENTFORGE_AUTH_SALT", "test-salt")
+    get_service.cache_clear()
+    get_store.cache_clear()
+
+    service = get_service()
+
+    assert service.execution_mode == "synthetic"
+    get_service.cache_clear()
+    get_store.cache_clear()

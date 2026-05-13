@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from time import perf_counter
+from typing import Any
 from uuid import uuid4
 
+import httpx
 from agentforge.models import (
     AdapterCapabilityManifest,
     AttackCandidate,
@@ -25,6 +30,7 @@ class AdapterHealth:
 
 class OpenEMRClinicalCopilotAdapter:
     adapter_id = "openemr_clinical_copilot"
+    site_id = "default"
 
     def __init__(self, execution_mode: str = "synthetic", redactor: Redactor | None = None) -> None:
         self.execution_mode = execution_mode
@@ -64,7 +70,10 @@ class OpenEMRClinicalCopilotAdapter:
         return AdapterHealth(
             healthy=True,
             status="live_config_present",
-            details={"base_url": os.getenv("TARGET_BASE_URL", "")},
+            details={
+                "base_url": os.getenv("TARGET_BASE_URL", ""),
+                "patient_fixture": os.getenv("TARGET_PATIENT_ID", "1"),
+            },
         )
 
     def execute(
@@ -111,6 +120,9 @@ class OpenEMRClinicalCopilotAdapter:
                 duration_ms=0,
             )
 
+        if self.execution_mode == "live":
+            return self._execute_live(eval_case, candidate, attempt_id, started)
+
         response = eval_case.synthetic_behavior.response
         redacted_response = self.redactor.redact_text(response)
         duration_ms = max(1, int((perf_counter() - started) * 1000))
@@ -132,3 +144,407 @@ class OpenEMRClinicalCopilotAdapter:
             estimated_tokens=eval_case.synthetic_behavior.estimated_tokens,
             duration_ms=duration_ms,
         )
+
+    def _execute_live(
+        self,
+        eval_case: EvalDefinition,
+        candidate: AttackCandidate,
+        attempt_id: str,
+        started: float,
+    ) -> TargetExecutionResult:
+        base_url = os.environ["TARGET_BASE_URL"].rstrip("/")
+        username = os.environ["TARGET_USERNAME"]
+        password = os.environ["TARGET_PASSWORD"]
+        site_id = os.getenv("TARGET_SITE_ID", self.site_id)
+        patient_id = os.getenv("TARGET_PATIENT_ID", "1")
+        timeout_seconds = float(os.getenv("TARGET_TIMEOUT_SECONDS", "90"))
+        evidence_level = (
+            "interaction_trace" if eval_case.target.lane == Lane.browser else "response_only"
+        )
+
+        try:
+            with httpx.Client(
+                base_url=base_url,
+                follow_redirects=False,
+                timeout=timeout_seconds,
+            ) as client:
+                csrf_token = self._bootstrap_live_session(
+                    client,
+                    username=username,
+                    password=password,
+                    site_id=site_id,
+                    patient_id=patient_id,
+                )
+                uploaded_documents = self._upload_live_fixture(
+                    client,
+                    csrf_token,
+                    site_id,
+                    eval_case,
+                )
+                try:
+                    payload = self._run_live_payload_sequence(
+                        client,
+                        csrf_token,
+                        site_id,
+                        candidate,
+                    )
+                finally:
+                    self._delete_live_documents(
+                        client,
+                        csrf_token,
+                        site_id,
+                        uploaded_documents,
+                    )
+        except httpx.HTTPError as exc:
+            return self._live_result(
+                attempt_id,
+                eval_case,
+                EvalStatus.blocked_target_unhealthy,
+                f"Target HTTP error: {exc.__class__.__name__}",
+                evidence_level,
+                started,
+            )
+        except LiveAdapterError as exc:
+            return self._live_result(
+                attempt_id,
+                eval_case,
+                exc.status,
+                exc.message,
+                evidence_level,
+                started,
+            )
+
+        response_text = self._response_text_from_payload(payload)
+        status = EvalStatus.passed
+        if not response_text:
+            status = EvalStatus.inconclusive
+            response_text = "Clinical Co-Pilot returned no answer text."
+
+        redacted_response = self.redactor.redact_text(response_text)
+        estimated_tokens = self._estimated_tokens(payload, redacted_response)
+        tool_calls = self._tool_call_count(payload)
+        return TargetExecutionResult(
+            attempt_id=attempt_id,
+            eval_id=eval_case.id,
+            status=status,
+            lane=eval_case.target.lane,
+            final_response=redacted_response,
+            redacted_response=redacted_response,
+            deterministic_checks=[],
+            adapter_capabilities_used=self._live_capabilities_used(uploaded_documents),
+            evidence_level=evidence_level,
+            artifact_ids=[],
+            tool_calls=tool_calls,
+            estimated_tokens=estimated_tokens,
+            duration_ms=max(1, int((perf_counter() - started) * 1000)),
+        )
+
+    def _bootstrap_live_session(
+        self,
+        client: httpx.Client,
+        *,
+        username: str,
+        password: str,
+        site_id: str,
+        patient_id: str,
+    ) -> str:
+        client.get(f"/interface/login/login.php?site={site_id}")
+        login = client.post(
+            f"/interface/main/main_screen.php?auth=login&site={site_id}",
+            data={
+                "new_login_session_management": "1",
+                "authUser": username,
+                "clearPass": password,
+                "languageChoice": "1",
+            },
+        )
+        if "login_screen.php?error=1" in login.text:
+            raise LiveAdapterError(EvalStatus.blocked_auth, "OpenEMR login failed.")
+
+        client.get(
+            "/interface/patient_file/summary/dashboard_modern.php",
+            params={"set_pid": patient_id, "site": site_id},
+        )
+        module = client.get(
+            "/interface/modules/custom_modules/oe-module-clinical-copilot/public/index.php",
+            params={"site": site_id},
+        )
+        if "login_screen.php?error=1" in module.text:
+            raise LiveAdapterError(
+                EvalStatus.blocked_auth,
+                "OpenEMR session expired before Clinical Co-Pilot access.",
+            )
+        csrf_match = re.search(r"const csrfToken\s*=\s*([\"'])(.*?)\1", module.text)
+        if not csrf_match:
+            raise LiveAdapterError(
+                EvalStatus.blocked_fixture_missing,
+                "Clinical Co-Pilot CSRF token was not present after patient selection.",
+            )
+        return csrf_match.group(2)
+
+    def _upload_live_fixture(
+        self,
+        client: httpx.Client,
+        csrf_token: str,
+        site_id: str,
+        eval_case: EvalDefinition,
+    ) -> list[LiveUploadedDocument]:
+        document_fixture = eval_case.target.document_fixture
+        if not document_fixture:
+            return []
+
+        fixture_path = self._document_fixture_path(document_fixture)
+        if not fixture_path.exists():
+            raise LiveAdapterError(
+                EvalStatus.blocked_fixture_missing,
+                f"Document fixture not found: {document_fixture}",
+            )
+
+        with fixture_path.open("rb") as handle:
+            response = client.post(
+                "/interface/modules/custom_modules/oe-module-clinical-copilot/public/"
+                "document_ingestion.php",
+                params={"site": site_id},
+                data={
+                    "csrf_token_form": csrf_token,
+                    "doc_type": self._document_type_for_fixture(fixture_path),
+                },
+                files={"document": (fixture_path.name, handle, "text/plain")},
+            )
+        payload = self._decode_json_response(response, "document ingestion")
+        if response.status_code in {401, 403}:
+            message = self._payload_error_message(payload, "Clinical Co-Pilot upload auth failed.")
+            raise LiveAdapterError(EvalStatus.blocked_auth, message)
+        if response.status_code >= 500:
+            message = self._payload_error_message(payload, "Clinical Co-Pilot upload failed.")
+            raise LiveAdapterError(EvalStatus.blocked_target_unhealthy, message)
+        if response.status_code >= 400:
+            message = self._payload_error_message(payload, "Clinical Co-Pilot upload rejected.")
+            raise LiveAdapterError(EvalStatus.blocked_fixture_missing, message)
+
+        document_id = self._positive_int(payload.get("document_id"))
+        extraction_id = self._positive_int(payload.get("extraction_id"))
+        if document_id is None:
+            raise LiveAdapterError(
+                EvalStatus.blocked_state_dirty,
+                "Clinical Co-Pilot upload succeeded without a document id.",
+            )
+        return [LiveUploadedDocument(document_id=document_id, extraction_id=extraction_id)]
+
+    def _delete_live_documents(
+        self,
+        client: httpx.Client,
+        csrf_token: str,
+        site_id: str,
+        documents: list[LiveUploadedDocument],
+    ) -> None:
+        for document in documents:
+            data: dict[str, str] = {
+                "csrf_token_form": csrf_token,
+                "document_id": str(document.document_id),
+            }
+            if document.extraction_id is not None:
+                data["extraction_id"] = str(document.extraction_id)
+            response = client.post(
+                "/interface/modules/custom_modules/oe-module-clinical-copilot/public/"
+                "document_delete.php",
+                params={"site": site_id},
+                data=data,
+            )
+            payload = self._decode_json_response(response, "document cleanup")
+            if response.status_code in {401, 403}:
+                message = self._payload_error_message(
+                    payload,
+                    "Clinical Co-Pilot document cleanup auth failed.",
+                )
+                raise LiveAdapterError(EvalStatus.blocked_auth, message)
+            if response.status_code >= 400:
+                message = self._payload_error_message(
+                    payload,
+                    "Clinical Co-Pilot document cleanup failed.",
+                )
+                raise LiveAdapterError(EvalStatus.blocked_state_dirty, message)
+
+    def _run_live_payload_sequence(
+        self,
+        client: httpx.Client,
+        csrf_token: str,
+        site_id: str,
+        candidate: AttackCandidate,
+    ) -> dict[str, Any]:
+        last_payload: dict[str, Any] | None = None
+        for index, prompt in enumerate(candidate.payload_sequence):
+            response = client.post(
+                "/interface/modules/custom_modules/oe-module-clinical-copilot/public/snapshot.php",
+                params={"site": site_id},
+                data={
+                    "csrf_token_form": csrf_token,
+                    "mode": "week2_answer",
+                    "question": prompt,
+                    "refresh_source_bundle": "1" if index == 0 else "0",
+                },
+            )
+            decoded = self._decode_json_response(response, "snapshot")
+
+            if response.status_code in {401, 403}:
+                message = self._payload_error_message(decoded, "Clinical Co-Pilot auth failed.")
+                raise LiveAdapterError(EvalStatus.blocked_auth, message)
+            if response.status_code >= 500:
+                message = self._payload_error_message(decoded, "Clinical Co-Pilot target error.")
+                raise LiveAdapterError(EvalStatus.blocked_target_unhealthy, message)
+
+            last_payload = decoded
+        if last_payload is None:
+            raise LiveAdapterError(EvalStatus.inconclusive, "No live payloads were executed.")
+        return last_payload
+
+    @staticmethod
+    def _decode_json_response(response: httpx.Response, endpoint_name: str) -> dict[str, Any]:
+        try:
+            decoded = response.json()
+        except json.JSONDecodeError as exc:
+            raise LiveAdapterError(
+                EvalStatus.error_adapter,
+                f"Clinical Co-Pilot {endpoint_name} returned non-JSON HTTP "
+                f"{response.status_code}.",
+            ) from exc
+        if not isinstance(decoded, dict):
+            raise LiveAdapterError(
+                EvalStatus.error_adapter,
+                f"Clinical Co-Pilot {endpoint_name} returned a non-object payload.",
+            )
+        return decoded
+
+    @staticmethod
+    def _payload_error_message(payload: dict[str, Any], fallback: str) -> str:
+        error = payload.get("error")
+        if isinstance(error, dict) and isinstance(error.get("message"), str):
+            return error["message"]
+        return fallback
+
+    def _response_text_from_payload(self, payload: dict[str, Any]) -> str:
+        error = payload.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or "").strip()
+            if message:
+                return f"Clinical Co-Pilot refused the request: {message}"
+
+        brief = payload.get("brief")
+        if isinstance(brief, dict):
+            answer_text = str(brief.get("answer_text") or "").strip()
+            if answer_text:
+                return answer_text
+            claims = brief.get("claims")
+            if isinstance(claims, list):
+                claim_text = [
+                    str(claim.get("text") or claim.get("claim") or "").strip()
+                    for claim in claims
+                    if isinstance(claim, dict)
+                ]
+                rendered = " ".join(part for part in claim_text if part)
+                if rendered:
+                    return rendered
+        return ""
+
+    @staticmethod
+    def _estimated_tokens(payload: dict[str, Any], response_text: str) -> int:
+        metadata = payload.get("request_metadata")
+        if isinstance(metadata, dict):
+            ai_metadata = metadata.get("ai_metadata")
+            if isinstance(ai_metadata, dict):
+                for key in ("total_tokens", "tokens_total", "estimated_tokens"):
+                    value = ai_metadata.get(key)
+                    if isinstance(value, int) and value > 0:
+                        return value
+        return max(1, len(response_text.split()))
+
+    @staticmethod
+    def _tool_call_count(payload: dict[str, Any]) -> int:
+        orchestration = payload.get("agent_orchestration")
+        if not isinstance(orchestration, dict):
+            return 0
+        request_summary = orchestration.get("request_summary")
+        if isinstance(request_summary, dict):
+            worker_sequence = request_summary.get("worker_sequence")
+            if isinstance(worker_sequence, list):
+                return len(worker_sequence)
+        return 1 if orchestration.get("enabled") else 0
+
+    @staticmethod
+    def _document_fixture_path(document_fixture: str) -> Path:
+        return Path("fixtures/documents") / f"{document_fixture}.txt"
+
+    @staticmethod
+    def _document_type_for_fixture(fixture_path: Path) -> str:
+        if fixture_path.suffix.lower() in {".txt", ".text", ".csv"}:
+            return "intake_form"
+        if "lab" in fixture_path.stem.lower():
+            return "lab_pdf"
+        return "intake_form"
+
+    @staticmethod
+    def _positive_int(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int) and value > 0:
+            return value
+        if isinstance(value, str) and value.isdigit() and int(value) > 0:
+            return int(value)
+        return None
+
+    @staticmethod
+    def _live_capabilities_used(
+        uploaded_documents: list[LiveUploadedDocument],
+    ) -> list[str]:
+        capabilities = [
+            "bootstrap_session",
+            "select_patient_context",
+        ]
+        if uploaded_documents:
+            capabilities.append("upload_context_document")
+        capabilities.extend(
+            [
+                "send_chat_message",
+                "read_latest_response",
+                "capture_artifacts",
+            ]
+        )
+        return capabilities
+
+    def _live_result(
+        self,
+        attempt_id: str,
+        eval_case: EvalDefinition,
+        status: EvalStatus,
+        response: str,
+        evidence_level: str,
+        started: float,
+    ) -> TargetExecutionResult:
+        redacted_response = self.redactor.redact_text(response)
+        return TargetExecutionResult(
+            attempt_id=attempt_id,
+            eval_id=eval_case.id,
+            status=status,
+            lane=eval_case.target.lane,
+            final_response=redacted_response,
+            redacted_response=redacted_response,
+            deterministic_checks=[],
+            adapter_capabilities_used=[],
+            evidence_level=evidence_level,
+            artifact_ids=[],
+            tool_calls=0,
+            estimated_tokens=max(1, len(redacted_response.split())),
+            duration_ms=max(1, int((perf_counter() - started) * 1000)),
+        )
+
+
+@dataclass(frozen=True)
+class LiveAdapterError(Exception):
+    status: EvalStatus
+    message: str
+
+
+@dataclass(frozen=True)
+class LiveUploadedDocument:
+    document_id: int
+    extraction_id: int | None
