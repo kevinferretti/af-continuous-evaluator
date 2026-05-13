@@ -3,7 +3,7 @@ FROM python:3.13-slim
 WORKDIR /app
 COPY pyproject.toml uv.lock* ./
 RUN pip install --no-cache-dir uv && uv sync --no-dev --frozen
-RUN python -m playwright install --with-deps chromium
+RUN ./.venv/bin/python -m playwright install --with-deps chromium
 
 COPY alembic.ini ./alembic.ini
 COPY backend ./backend
