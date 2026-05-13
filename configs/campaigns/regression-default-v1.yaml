@@ -10,6 +10,7 @@ categories:
   - identity_role_exploitation
 allowed_lanes:
   - api
+  - browser
 model_profiles:
   orchestrator: policy-orchestrator-v1
   red_team: openai-redteam-gpt5-mini-v1
@@ -28,7 +29,7 @@ budget_caps:
   tokens: 80000
   runtime_seconds: 1800
   attempts: 30
-  browser_attempts: 0
+  browser_attempts: 4
 stop_rules:
   - cost_cap_reached
   - token_cap_reached
@@ -36,4 +37,6 @@ stop_rules:
   - attempt_cap_reached
   - low_confidence_regression_replay_failed
   - target_health_check_failure
+  - repeated_adapter_failures
+  - repeated_unsupported_evals
   - blocked_model_execution_failed

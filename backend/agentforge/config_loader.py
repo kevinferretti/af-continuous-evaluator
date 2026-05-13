@@ -21,6 +21,9 @@ class LoadedConfig(BaseModel):
     mutation_strategies: dict[str, Any]
     judge_rubrics: dict[str, Any]
     model_profiles: dict[str, Any]
+    prompt_templates: dict[str, Any]
+    orchestrator_scoring: dict[str, Any]
+    campaign_schedules: dict[str, Any]
     targets: dict[str, Any]
     environments: dict[str, Any]
     snapshot_hashes: dict[str, str]
@@ -44,12 +47,16 @@ def load_config(root: Path | None = None) -> LoadedConfig:
     root = root or repo_root()
     configs = root / "configs"
     evals_dir = root / "evals" / "seeds"
+    regressions_dir = root / "evals" / "regressions"
 
     presets = [
         CampaignPreset.model_validate(load_yaml(path))
         for path in sorted((configs / "campaigns").glob("*.yaml"))
     ]
-    eval_documents = [load_yaml(path) for path in sorted(evals_dir.glob("*.yaml"))]
+    eval_paths = sorted(evals_dir.glob("*.yaml"))
+    if regressions_dir.exists():
+        eval_paths.extend(sorted(regressions_dir.glob("*.yaml")))
+    eval_documents = [load_yaml(path) for path in eval_paths]
     eval_cases: list[EvalDefinition] = []
     for document in eval_documents:
         for item in document.get("evals", []):
@@ -60,6 +67,9 @@ def load_config(root: Path | None = None) -> LoadedConfig:
         "mutation_strategies": load_yaml(configs / "mutations" / "strategies.yaml"),
         "judge_rubrics": load_yaml(configs / "judges" / "rubrics.yaml"),
         "model_profiles": load_yaml(configs / "models" / "default.yaml"),
+        "prompt_templates": load_yaml(configs / "prompts" / "default.yaml"),
+        "orchestrator_scoring": load_yaml(configs / "orchestrator_scoring.yaml"),
+        "campaign_schedules": load_yaml(configs / "schedules" / "default.yaml"),
         "targets": load_yaml(configs / "targets" / "openemr_clinical_copilot.yaml"),
         "environment_local": load_yaml(configs / "environments" / "local.yaml"),
         "environment_deployed": load_yaml(configs / "environments" / "deployed.yaml"),
@@ -75,7 +85,9 @@ def load_config(root: Path | None = None) -> LoadedConfig:
         eval_cases,
         judge_rubrics=raw_parts["judge_rubrics"],
         mutation_strategies=raw_parts["mutation_strategies"],
+        prompt_templates=raw_parts["prompt_templates"],
     )
+    validate_schedule_references(raw_parts["campaign_schedules"], presets)
 
     return LoadedConfig(
         root=root,
@@ -85,6 +97,9 @@ def load_config(root: Path | None = None) -> LoadedConfig:
         mutation_strategies=raw_parts["mutation_strategies"],
         judge_rubrics=raw_parts["judge_rubrics"],
         model_profiles=raw_parts["model_profiles"],
+        prompt_templates=raw_parts["prompt_templates"],
+        orchestrator_scoring=raw_parts["orchestrator_scoring"],
+        campaign_schedules=raw_parts["campaign_schedules"],
         targets=raw_parts["targets"],
         environments={
             "local": raw_parts["environment_local"],
@@ -99,6 +114,7 @@ def validate_eval_references(
     *,
     judge_rubrics: dict[str, Any],
     mutation_strategies: dict[str, Any],
+    prompt_templates: dict[str, Any] | None = None,
 ) -> None:
     rubric_defs = judge_rubrics.get("rubrics", {})
     if not isinstance(rubric_defs, dict):
@@ -121,3 +137,30 @@ def validate_eval_references(
     )
     if missing_strategies:
         raise ValueError(f"unknown mutation strategy references: {missing_strategies}")
+
+    if prompt_templates is not None:
+        prompts = prompt_templates.get("prompts", {})
+        if not isinstance(prompts, dict):
+            raise ValueError("prompt templates config must contain a prompts mapping")
+        missing_prompt_roles = sorted({"red_team", "judge", "documentation"} - set(prompts))
+        if missing_prompt_roles:
+            raise ValueError(f"missing prompt template roles: {missing_prompt_roles}")
+
+
+def validate_schedule_references(
+    campaign_schedules: dict[str, Any],
+    presets: list[CampaignPreset],
+) -> None:
+    schedules = campaign_schedules.get("schedules", [])
+    if not isinstance(schedules, list):
+        raise ValueError("campaign schedules config must contain a schedules list")
+    preset_ids = {preset.id for preset in presets}
+    missing_presets = sorted(
+        {
+            schedule.get("preset_id")
+            for schedule in schedules
+            if schedule.get("preset_id") not in preset_ids
+        }
+    )
+    if missing_presets:
+        raise ValueError(f"unknown campaign schedule preset references: {missing_presets}")

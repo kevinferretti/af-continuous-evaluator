@@ -6,6 +6,13 @@ function authHeaders(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
+export interface ReviewDecision {
+  finding_approved: boolean;
+  report_approved: boolean;
+  regression_approved: boolean;
+  rationale?: string;
+}
+
 export async function login(password: string): Promise<string> {
   const response = await fetch(`${API_BASE}/api/auth/login`, {
     method: "POST",
@@ -43,16 +50,36 @@ export async function startCampaign(presetId: string, token: string): Promise<Ca
 
 export async function reviewFinding(
   findingId: string,
-  approved: boolean,
+  decision: ReviewDecision,
   token: string
 ): Promise<CampaignRun> {
   const response = await fetch(`${API_BASE}/api/findings/${findingId}/review`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(token) },
-    body: JSON.stringify({ approved })
+    body: JSON.stringify(decision)
   });
   if (!response.ok) {
     throw new Error(`Failed to review finding: ${response.status}`);
   }
   return response.json();
+}
+
+export async function exportReportMarkdown(reportId: string, token: string): Promise<string> {
+  const response = await fetch(`${API_BASE}/api/reports/${reportId}/markdown`, {
+    headers: authHeaders(token)
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to export report: ${response.status}`);
+  }
+  return response.text();
+}
+
+export async function exportArtifact(artifactId: string, token: string): Promise<Blob> {
+  const response = await fetch(`${API_BASE}/api/artifacts/${artifactId}`, {
+    headers: authHeaders(token)
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to export artifact: ${response.status}`);
+  }
+  return response.blob();
 }

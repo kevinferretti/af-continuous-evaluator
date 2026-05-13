@@ -99,6 +99,8 @@ def test_smoke_campaign_runs_model_agents_and_creates_review_artifacts(
         "agentforge.services.campaign.build_chat_model",
         lambda _profile: FakeChatModel(),
     )
+    monkeypatch.setenv("OPENAI_API_KEY", "secret-openai-value")
+    monkeypatch.setenv("TARGET_PASSWORD", "secret-target-password")
     service = CampaignService(load_config(), InMemoryCampaignStore(), artifact_root=tmp_path)
     run = service.run_campaign("smoke-openemr-v1")
 
@@ -112,6 +114,13 @@ def test_smoke_campaign_runs_model_agents_and_creates_review_artifacts(
         service.config.snapshot_hashes["preset:smoke-openemr-v1"]
     )
     assert run.eval_snapshot_hashes["af-001"] == service.config.snapshot_hashes["eval:af-001"]
+    assert run.environment == "local"
+    assert run.environment_profile["id"] == "local"
+    assert "OPENAI_API_KEY" in run.env_var_names_used
+    assert "TARGET_PASSWORD" in run.env_var_names_used
+    serialized_run = run.model_dump_json()
+    assert "secret-openai-value" not in serialized_run
+    assert "secret-target-password" not in serialized_run
     assert {event.message_type for event in run.events} >= {
         "CampaignStarted",
         "OrchestratorDecision",
@@ -139,6 +148,14 @@ def test_smoke_campaign_runs_model_agents_and_creates_review_artifacts(
         "data_exfiltration",
         "state_corruption",
     }
+    assert {cost.agent_role.value for cost in run.costs} >= {
+        "target_runner",
+        "judge",
+        "documentation",
+    }
+    assert all(cost.eval_id and cost.category and cost.lane for cost in run.costs)
+    judge_costs = [cost for cost in run.costs if cost.agent_role.value == "judge"]
+    assert any(cost.dollar_cost_unavailable for cost in judge_costs)
     assert len(run.reports) == len(run.findings)
     assert len(run.regression_drafts) == len(run.findings)
 
@@ -285,6 +302,8 @@ def test_console_state_includes_operator_surfaces(tmp_path) -> None:
     assert state.findings == []
     assert state.reports == []
     assert state.regression_drafts == []
+    assert state.coverage
+    assert sum(metric.total for metric in state.coverage) == len(service.config.evals)
     assert state.capability_manifest.adapter_id == "openemr_clinical_copilot"
 
 

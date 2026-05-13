@@ -1,0 +1,28 @@
+version: 1
+schedules:
+  - id: smoke-on-demand
+    preset_id: smoke-openemr-v1
+    trigger: manual
+    cadence: on demand
+    enabled: true
+    description: Operator-started smoke campaigns for adapter and basic flow checks.
+  - id: regression-daily
+    preset_id: regression-default-v1
+    trigger: interval
+    cadence: daily
+    interval_minutes: 1440
+    enabled: true
+    description: Daily bounded regression replay when the scheduler is enabled.
+  - id: demo-on-demand
+    preset_id: demo-openemr-v1
+    trigger: manual
+    cadence: on demand
+    enabled: true
+    description: Reviewer-visible traced campaign started by the operator.
+  - id: deep-weekly
+    preset_id: deep-exploration-v1
+    trigger: interval
+    cadence: weekly
+    interval_minutes: 10080
+    enabled: false
+    description: Optional longer exploration schedule for explicitly budgeted runs.

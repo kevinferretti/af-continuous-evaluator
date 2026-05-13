@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -54,6 +54,11 @@ class CampaignRunRecord(Base, TimestampMixin):
     target_snapshot_id: Mapped[str] = mapped_column(String(120), nullable=False)
     status: Mapped[str] = mapped_column(String(80), nullable=False)
     stop_reason: Mapped[str | None] = mapped_column(String(120))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    config_snapshot_hashes: Mapped[dict | None] = mapped_column(JsonType)
+    eval_snapshot_hashes: Mapped[dict | None] = mapped_column(JsonType)
+    run_state: Mapped[dict | None] = mapped_column(JsonType)
 
 
 class CampaignEvent(Base):
@@ -135,11 +140,15 @@ class FindingRecord(Base, TimestampMixin):
 
     id: Mapped[str] = mapped_column(String(120), primary_key=True)
     eval_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    attempt_id: Mapped[str | None] = mapped_column(String(120), index=True)
     state: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     category: Mapped[str] = mapped_column(String(120), nullable=False)
     severity: Mapped[str] = mapped_column(String(40), nullable=False)
+    title: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     redacted_evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    judge_verdict: Mapped[dict | None] = mapped_column(JsonType)
+    regression_recommended: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class ReportVersionRecord(Base, TimestampMixin):
@@ -150,14 +159,20 @@ class ReportVersionRecord(Base, TimestampMixin):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     markdown: Mapped[str] = mapped_column(Text, nullable=False)
     approved: Mapped[bool] = mapped_column(default=False)
+    review_state: Mapped[str] = mapped_column(String(80), default="draft")
 
 
 class HumanReviewAction(Base, TimestampMixin):
     __tablename__ = "human_review_actions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    campaign_id: Mapped[str | None] = mapped_column(ForeignKey("campaign_runs.id"))
     finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), nullable=False)
+    operator_id: Mapped[str] = mapped_column(String(120), default="shared-operator")
     action: Mapped[str] = mapped_column(String(120), nullable=False)
+    finding_approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    report_approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    regression_approved: Mapped[bool] = mapped_column(Boolean, default=False)
     rationale: Mapped[str | None] = mapped_column(Text)
 
 
@@ -168,6 +183,10 @@ class RegressionEvalRecord(Base, TimestampMixin):
     finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), nullable=False)
     status: Mapped[str] = mapped_column(String(80), nullable=False)
     eval_yaml: Mapped[dict] = mapped_column(JsonType, nullable=False)
+    gitlab_branch: Mapped[str | None] = mapped_column(String(240))
+    merge_request_payload: Mapped[dict | None] = mapped_column(JsonType)
+    merge_request_url: Mapped[str | None] = mapped_column(Text)
+    export_error: Mapped[str | None] = mapped_column(Text)
 
 
 class GitLabMergeRequestRecord(Base, TimestampMixin):
@@ -216,6 +235,9 @@ class CostUsageRecordTable(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaign_runs.id"), nullable=False)
     attempt_id: Mapped[str | None] = mapped_column(String(120))
+    eval_id: Mapped[str | None] = mapped_column(String(120), index=True)
+    category: Mapped[str | None] = mapped_column(String(120), index=True)
+    lane: Mapped[str | None] = mapped_column(String(40), index=True)
     provider: Mapped[str] = mapped_column(String(80), nullable=False)
     model: Mapped[str] = mapped_column(String(120), nullable=False)
     agent_role: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -223,3 +245,8 @@ class CostUsageRecordTable(Base, TimestampMixin):
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     total_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     provider_reported_cost: Mapped[float | None] = mapped_column(Float)
+    dollar_cost_unavailable: Mapped[bool] = mapped_column(Boolean, default=False)
+    runtime_ms: Mapped[int] = mapped_column(Integer, default=0)
+    browser_lane_duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    replay_count: Mapped[int] = mapped_column(Integer, default=0)
+    judge_escalation_count: Mapped[int] = mapped_column(Integer, default=0)

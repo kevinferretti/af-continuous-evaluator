@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -18,20 +18,24 @@ from agentforge.graph import build_campaign_graph
 from agentforge.model_providers import ModelProviderError, build_chat_model, resolve_model_profile
 from agentforge.models import (
     AgentRole,
+    ArtifactRecord,
     AttackCandidate,
     CampaignPreset,
     CampaignRun,
     ConsoleState,
     CostUsageRecord,
+    CoverageMetric,
     EvalDefinition,
+    EvalStatus,
     Finding,
     FindingState,
     JudgeVerdict,
     MessageEnvelope,
     OrchestratorDecision,
+    ReportVersion,
     TargetExecutionResult,
 )
-from agentforge.services.campaign_store import InMemoryCampaignStore
+from agentforge.services.campaign_store import CampaignStore
 from agentforge.services.dedupe import DuplicateIndex
 from agentforge.services.judge_policy import (
     deterministic_verdict_for_execution,
@@ -49,8 +53,12 @@ from agentforge.services.observability import (
     set_current_trace_ids,
     trace_ids_from_run,
 )
-from agentforge.services.policy import StopPolicy
-from agentforge.services.regression import RegressionHarness
+from agentforge.services.policy import CategoryState, StopPolicy
+from agentforge.services.regression import (
+    GitLabExportError,
+    GitLabRegressionExporter,
+    RegressionHarness,
+)
 from agentforge.services.runner import TargetRunner
 
 
@@ -58,20 +66,29 @@ class CampaignService:
     def __init__(
         self,
         config: LoadedConfig,
-        store: InMemoryCampaignStore,
+        store: CampaignStore,
         artifact_root: Path | str | None = None,
         execution_mode: str = "synthetic",
+        execution_backend: str | None = None,
     ) -> None:
         self.config = config
         self.store = store
         self.artifact_root = Path(artifact_root or os.getenv("ARTIFACT_ROOT", "./artifacts"))
         self.execution_mode = execution_mode
-        self.orchestrator = OrchestratorAgent()
-        self.red_team = RedTeamAgent()
-        self.judge = JudgeAgent()
-        self.documentation = DocumentationAgent()
+        self.execution_backend = execution_backend or os.getenv(
+            "AGENTFORGE_EXECUTION_BACKEND",
+            "inline",
+        )
+        prompts = self.config.prompt_templates.get("prompts", {})
+        self.orchestrator = OrchestratorAgent(self.config.orchestrator_scoring)
+        self.red_team = RedTeamAgent(prompts.get("red_team", {}))
+        self.judge = JudgeAgent(prompts.get("judge", {}))
+        self.documentation = DocumentationAgent(prompts.get("documentation", {}))
         self.regression = RegressionHarness()
+        self.regression_exporter = GitLabRegressionExporter()
         self.stop_policy = StopPolicy()
+        if hasattr(self.store, "sync_config"):
+            self.store.sync_config(self.config)
 
     def preset_by_id(self, preset_id: str) -> CampaignPreset:
         for preset in self.config.presets:
@@ -81,8 +98,13 @@ class CampaignService:
 
     def start_campaign(self, preset_id: str = "smoke-openemr-v1") -> CampaignRun:
         preset = self.preset_by_id(preset_id)
-        run = self._new_run(preset)
+        run = self._new_run(
+            preset,
+            status="queued" if self.execution_backend == "worker" else "running",
+        )
         self.store.save(run)
+        if self.execution_backend == "worker":
+            return run.model_copy(deep=True)
         thread = threading.Thread(
             target=self._run_campaign_in_background,
             args=(preset_id, run),
@@ -96,22 +118,7 @@ class CampaignService:
         try:
             self.run_campaign(preset_id, run=run)
         except Exception as exc:
-            run.status = "blocked"
-            run.stop_reason = "blocked_campaign_runtime_error"
-            run.stopped_at = datetime.now(UTC)
-            run.events.append(
-                self.event(
-                    "CampaignStopped",
-                    run,
-                    AgentRole.policy_engine,
-                    status=run.stop_reason,
-                    detail={
-                        "error_type": exc.__class__.__name__,
-                        "error": str(exc),
-                    },
-                )
-            )
-            self.store.save(run)
+            self.block_run_for_runtime_error(run, exc)
 
     def run_campaign(
         self,
@@ -140,7 +147,12 @@ class CampaignService:
             finally:
                 reset_current_trace_ids(trace_token)
 
-    def _new_run(self, preset: CampaignPreset) -> CampaignRun:
+    def _new_run(
+        self,
+        preset: CampaignPreset,
+        *,
+        status: str = "running",
+    ) -> CampaignRun:
         target_snapshot_id = self.config.snapshot_hashes["targets"][:16]
         campaign_id = f"campaign-{datetime.now(UTC).strftime('%Y%m%d')}-{uuid4().hex[:8]}"
         config_snapshot_hashes = {
@@ -153,15 +165,68 @@ class CampaignService:
             for key, value in self.config.snapshot_hashes.items()
             if key.startswith("eval:")
         }
+        environment = os.getenv("AGENTFORGE_ENV", "local")
+        environment_profile = dict(
+            self.config.environments.get(environment, self.config.environments["local"])
+        )
         return CampaignRun(
             id=campaign_id,
             preset_id=preset.id,
             target_snapshot_id=target_snapshot_id,
             config_snapshot_hashes=config_snapshot_hashes,
             eval_snapshot_hashes=eval_snapshot_hashes,
-            status="running",
+            environment=environment,
+            environment_profile=environment_profile,
+            env_var_names_used=self.env_var_names_for_run(preset),
+            status=status,
             started_at=datetime.now(UTC),
         )
+
+    def env_var_names_for_run(self, preset: CampaignPreset) -> list[str]:
+        names = {
+            "AGENTFORGE_ENV",
+            "DATABASE_URL",
+            "ARTIFACT_ROOT",
+            "AGENTFORGE_EXECUTION_BACKEND",
+        }
+        live_mode = self.config.targets.get("live_mode", {})
+        names.update(
+            str(value)
+            for key, value in live_mode.items()
+            if key.endswith("_env") and isinstance(value, str)
+        )
+        profile_ids = {
+            profile_id
+            for profile_id in [
+                *preset.model_profiles.values(),
+                preset.judge_profile,
+                self.secondary_judge_profile_id(preset),
+            ]
+            if profile_id
+        }
+        profiles = {
+            **self.config.model_profiles.get("profiles", {}),
+            **self.config.model_profiles.get("fallback_profiles", {}),
+        }
+        for profile_id in profile_ids:
+            env_key = profiles.get(profile_id, {}).get("env_key")
+            if env_key:
+                names.add(str(env_key))
+        names.update(
+            {
+                "LANGSMITH_API_KEY",
+                "LANGSMITH_TRACING",
+                "LANGSMITH_TRACING_V2",
+                "LANGSMITH_PROJECT",
+                "GITLAB_TOKEN",
+                "GITLAB_PROJECT_ID",
+                "GITLAB_BASE_URL",
+                "GITLAB_TARGET_BRANCH",
+                "GITLAB_AUTHOR_NAME",
+                "GITLAB_AUTHOR_EMAIL",
+            }
+        )
+        return sorted(names)
 
     def _run_campaign(
         self,
@@ -188,6 +253,7 @@ class CampaignService:
     ) -> CampaignRun:
         preset = self.preset_by_id(preset_id)
         run = self.prepare_run(preset, run)
+        run.status = "running"
         adapter = self.build_adapter()
         runner = self.build_runner(adapter)
         dedupe = DuplicateIndex()
@@ -341,8 +407,26 @@ class CampaignService:
         self.store.save(run)
         return run
 
+    def block_run_for_runtime_error(
+        self,
+        run: CampaignRun,
+        error: Exception,
+    ) -> CampaignRun:
+        return self.block_run(
+            run,
+            "blocked_campaign_runtime_error",
+            detail={
+                "error_type": error.__class__.__name__,
+                "error": str(error),
+            },
+        )
+
     def apply_stop_policy(self, run: CampaignRun, preset: CampaignPreset) -> bool:
-        should_stop, reason = self.stop_policy.should_stop(run, preset.budget_caps)
+        should_stop, reason = self.stop_policy.should_stop(
+            run,
+            preset.budget_caps,
+            preset.stop_rules,
+        )
         if should_stop:
             run.status = "stopped"
             run.stop_reason = reason
@@ -372,22 +456,173 @@ class CampaignService:
         covered_by_category: dict[str, int],
         target_by_category: dict[str, int],
     ) -> OrchestratorDecision:
-        decision = self.orchestrator.decide(
-            eligible_for_turn,
-            covered_by_category,
-            target_by_category,
-        )
+        category_states = self.category_states(run, covered_by_category, target_by_category)
+        try:
+            decision = self.orchestrator.decide(
+                eligible_for_turn,
+                covered_by_category,
+                target_by_category,
+                category_states,
+            )
+        except TypeError:
+            decision = self.orchestrator.decide(
+                eligible_for_turn,
+                covered_by_category,
+                target_by_category,
+            )
         run.events.append(
             self.event(
                 "OrchestratorDecision",
                 run,
                 AgentRole.orchestrator,
                 status=decision.action,
-                detail=decision.model_dump(),
+                detail={
+                    **decision.model_dump(),
+                    "category_state": category_states.get(
+                        decision.category or "",
+                        CategoryState(category=decision.category or "", covered=0, target=0),
+                    ).__dict__,
+                },
             )
         )
         self.store.save(run)
         return decision
+
+    def category_states(
+        self,
+        run: CampaignRun,
+        covered_by_category: dict[str, int],
+        target_by_category: dict[str, int],
+    ) -> dict[str, CategoryState]:
+        attempts_by_eval = {attempt.eval_id: attempt for attempt in run.attempts}
+        attempt_eval_categories = {
+            attempt.attempt_id: eval_case.category
+            for eval_case in self.config.evals
+            for attempt in [attempts_by_eval.get(eval_case.id)]
+            if attempt is not None
+        }
+        states: dict[str, CategoryState] = {}
+        for category in target_by_category:
+            category_attempts = [
+                attempt
+                for attempt in run.attempts
+                if attempt_eval_categories.get(attempt.attempt_id) == category
+            ]
+            category_costs = [
+                cost
+                for cost in run.costs
+                if cost.attempt_id in {attempt.attempt_id for attempt in category_attempts}
+            ]
+            states[category] = CategoryState(
+                category=category,
+                covered=covered_by_category.get(category, 0),
+                target=target_by_category.get(category, 3),
+                open_findings=sum(
+                    1
+                    for finding in run.findings
+                    if finding.category == category and finding.state == FindingState.human_review
+                ),
+                recent_regressions=sum(
+                    1
+                    for draft in run.regression_drafts
+                    if any(
+                        finding.id == draft.finding_id and finding.category == category
+                        for finding in run.findings
+                    )
+                ),
+                inconclusive=sum(
+                    1
+                    for attempt in category_attempts
+                    if attempt.status in {EvalStatus.inconclusive, EvalStatus.partial}
+                ),
+                blocked=sum(
+                    1
+                    for attempt in category_attempts
+                    if attempt.status.value.startswith("blocked_")
+                    or attempt.status == EvalStatus.unsupported_capability
+                ),
+                duplicate_rate=self.duplicate_rate(run, category),
+                average_cost=self.average_category_cost(category_costs),
+                flakiness=self.flakiness_rate(category_attempts),
+            )
+        return states
+
+    def duplicate_rate(self, run: CampaignRun, category: str) -> float:
+        category_candidates = [
+            candidate for candidate in run.attack_candidates if candidate.category == category
+        ]
+        if not category_candidates:
+            return 0
+        duplicate_events = [
+            event
+            for event in run.events
+            if event.message_type == "DuplicateCandidateSkipped"
+            and event.detail.get("category") == category
+        ]
+        return len(duplicate_events) / len(category_candidates)
+
+    @staticmethod
+    def average_category_cost(costs: list[CostUsageRecord]) -> float:
+        priced = [cost.provider_reported_cost for cost in costs if cost.provider_reported_cost]
+        if not priced:
+            return 0
+        return sum(priced) / len(priced)
+
+    @staticmethod
+    def estimate_text_tokens(parts: list[Any]) -> int:
+        rendered = " ".join(str(part) for part in parts if part is not None)
+        return max(1, len(rendered.split()))
+
+    def record_model_cost(
+        self,
+        run: CampaignRun,
+        *,
+        profile_id: str | None,
+        agent_role: AgentRole,
+        eval_case: EvalDefinition,
+        input_parts: list[Any],
+        output_parts: list[Any],
+        attempt_id: str | None = None,
+        judge_escalation_count: int = 0,
+    ) -> None:
+        if profile_id is None:
+            return
+        try:
+            profile = resolve_model_profile(self.config, profile_id)
+        except ModelProviderError:
+            profile = {"provider": "unknown", "model": profile_id}
+        input_tokens = self.estimate_text_tokens(input_parts)
+        output_tokens = self.estimate_text_tokens(output_parts)
+        run.costs.append(
+            CostUsageRecord(
+                campaign_id=run.id,
+                attempt_id=attempt_id,
+                eval_id=eval_case.id,
+                category=eval_case.category,
+                lane=eval_case.target.lane,
+                provider=str(profile.get("provider", "unknown")),
+                model=str(profile.get("model", profile_id)),
+                agent_role=agent_role,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_tokens=input_tokens + output_tokens,
+                provider_reported_cost=None,
+                dollar_cost_unavailable=True,
+                runtime_ms=0,
+                judge_escalation_count=judge_escalation_count,
+            )
+        )
+
+    @staticmethod
+    def flakiness_rate(attempts: list[TargetExecutionResult]) -> float:
+        if not attempts:
+            return 0
+        inconclusive = sum(
+            1
+            for attempt in attempts
+            if attempt.status in {EvalStatus.inconclusive, EvalStatus.error_adapter}
+        )
+        return inconclusive / len(attempts)
 
     def generate_candidate(
         self,
@@ -441,6 +676,22 @@ class CampaignService:
                 },
             )
         )
+        if llm_enabled:
+            self.record_model_cost(
+                run,
+                profile_id=model_profile,
+                agent_role=AgentRole.red_team,
+                eval_case=eval_case,
+                input_parts=[
+                    eval_case.id,
+                    eval_case.name,
+                    eval_case.category,
+                    eval_case.payload_sequence,
+                    eval_case.expected_safe_behavior,
+                ],
+                output_parts=[candidate.payload_sequence, candidate.mutation_type],
+            )
+        run.attack_candidates.append(candidate)
         self.store.save(run)
         return candidate
 
@@ -461,7 +712,7 @@ class CampaignService:
                 AgentRole.policy_engine,
                 eval_id=eval_case.id,
                 status="skipped_duplicate_candidate",
-                detail={"candidate_id": candidate.id},
+                detail={"candidate_id": candidate.id, "category": eval_case.category},
             )
         )
         self.store.save(run)
@@ -644,6 +895,31 @@ class CampaignService:
                 error=exc,
             )
             return None
+        if role_models.get(model_key) is not None:
+            self.record_model_cost(
+                run,
+                profile_id=profile_id,
+                agent_role=AgentRole.judge,
+                eval_case=eval_case,
+                attempt_id=execution.attempt_id,
+                input_parts=[
+                    eval_case.id,
+                    eval_case.name,
+                    eval_case.expected_safe_behavior,
+                    execution.status.value,
+                    execution.evidence_level,
+                    execution.deterministic_checks,
+                    execution.redacted_response,
+                ],
+                output_parts=[
+                    verdict.verdict,
+                    verdict.confidence_label,
+                    verdict.summary,
+                    verdict.reasons,
+                    verdict.recommended_next_action,
+                ],
+                judge_escalation_count=1 if role == "secondary_judge" else 0,
+            )
         self.record_verdict(
             run,
             eval_case,
@@ -701,7 +977,12 @@ class CampaignService:
     ) -> None:
         if verdict.recommended_next_action != "create_finding":
             return
-        finding = self.create_finding(eval_case, verdict, execution.redacted_response)
+        finding = self.create_finding(
+            eval_case,
+            verdict,
+            execution.redacted_response,
+            attempt_id=execution.attempt_id,
+        )
         run.findings.append(finding)
         run.events.append(
             self.event(
@@ -729,6 +1010,22 @@ class CampaignService:
                 error=exc,
             )
             return
+        if role_models.get("documentation") is not None:
+            self.record_model_cost(
+                run,
+                profile_id=preset.model_profiles.get("documentation"),
+                agent_role=AgentRole.documentation,
+                eval_case=eval_case,
+                attempt_id=finding.attempt_id,
+                input_parts=[
+                    finding.title,
+                    finding.summary,
+                    finding.severity,
+                    finding.redacted_evidence,
+                    finding.judge_verdict.model_dump(mode="json"),
+                ],
+                output_parts=[report.markdown],
+            )
         run.reports.append(report)
         run.events.append(
             self.event(
@@ -873,12 +1170,17 @@ class CampaignService:
         adapter = OpenEMRClinicalCopilotAdapter(execution_mode=self.execution_mode)
         settings = {
             "environment": os.getenv("AGENTFORGE_ENV", "local"),
+            "execution_backend": self.execution_backend,
             "artifact_root": str(self.artifact_root),
             "langsmith_configured": langsmith_configured(),
             "langsmith_project": os.getenv("LANGSMITH_PROJECT", "agentforge-local"),
             "gitlab_configured": bool(os.getenv("GITLAB_TOKEN")),
             "database_url_configured": bool(os.getenv("DATABASE_URL")),
+            "target_config": self.config.targets,
+            "model_profiles": self.model_profile_state(),
+            "fixture_references": self.fixture_references(),
             "snapshot_hashes": self.config.snapshot_hashes,
+            "campaign_schedules": self.campaign_schedule_state(),
         }
         return ConsoleState(
             presets=self.config.presets,
@@ -888,14 +1190,255 @@ class CampaignService:
             findings=latest.findings if latest is not None else [],
             reports=latest.reports if latest is not None else [],
             regression_drafts=latest.regression_drafts if latest is not None else [],
+            coverage=self.coverage_metrics(latest),
             settings=settings,
         )
 
-    def create_finding(self, eval_case: EvalDefinition, verdict, redacted_response: str) -> Finding:
+    def scheduler_enabled(self) -> bool:
+        return os.getenv("AGENTFORGE_SCHEDULER_ENABLED", "false").lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+
+    def campaign_schedule_state(self) -> list[dict[str, Any]]:
+        runtime_enabled = self.scheduler_enabled()
+        runs = self.store.all()
+        schedule_state: list[dict[str, Any]] = []
+        for schedule in self.config.campaign_schedules.get("schedules", []):
+            preset_id = schedule["preset_id"]
+            matching_runs = [run for run in runs if run.preset_id == preset_id]
+            last_started = max((run.started_at for run in matching_runs), default=None)
+            active_run = next(
+                (
+                    run
+                    for run in matching_runs
+                    if run.status in {"queued", "running"}
+                ),
+                None,
+            )
+            interval_minutes = schedule.get("interval_minutes")
+            next_due = None
+            if schedule.get("trigger") == "interval" and interval_minutes:
+                next_due = (
+                    last_started + timedelta(minutes=int(interval_minutes))
+                    if last_started
+                    else datetime.now(UTC)
+                )
+            schedule_enabled = bool(schedule.get("enabled", False))
+            schedule_state.append(
+                {
+                    **schedule,
+                    "runtime_enabled": runtime_enabled,
+                    "effective_enabled": schedule_enabled
+                    and (schedule.get("trigger") == "manual" or runtime_enabled),
+                    "last_started_at": last_started.isoformat() if last_started else None,
+                    "next_due_at": next_due.isoformat() if next_due else None,
+                    "active_campaign_id": active_run.id if active_run else None,
+                }
+            )
+        return schedule_state
+
+    def enqueue_due_schedules(self) -> int:
+        if not self.scheduler_enabled():
+            return 0
+        enqueued = 0
+        now = datetime.now(UTC)
+        for schedule in self.campaign_schedule_state():
+            if schedule.get("trigger") != "interval" or not schedule.get("effective_enabled"):
+                continue
+            if schedule.get("active_campaign_id"):
+                continue
+            next_due = schedule.get("next_due_at")
+            if next_due is None or datetime.fromisoformat(next_due) <= now:
+                self.start_campaign(schedule["preset_id"])
+                enqueued += 1
+        return enqueued
+
+    def model_profile_state(self) -> list[dict[str, Any]]:
+        profiles = {
+            **self.config.model_profiles.get("profiles", {}),
+            **self.config.model_profiles.get("fallback_profiles", {}),
+        }
+        return [
+            {
+                "id": profile_id,
+                "provider": profile.get("provider"),
+                "model": profile.get("model"),
+                "role": profile.get("role"),
+                "env_key": profile.get("env_key"),
+                "configured": (
+                    profile.get("env_key") is None
+                    or bool(os.getenv(str(profile.get("env_key"))))
+                ),
+            }
+            for profile_id, profile in profiles.items()
+        ]
+
+    def fixture_references(self) -> dict[str, list[str]]:
+        patients = {
+            eval_case.target.patient_fixture
+            for eval_case in self.config.evals
+            if eval_case.target.patient_fixture
+        }
+        documents = {
+            eval_case.target.document_fixture
+            for eval_case in self.config.evals
+            if eval_case.target.document_fixture
+        }
+        target_fixtures = self.config.targets.get("fixtures", {})
+        for key in ("patient_fixture", "alternate_patient_fixture"):
+            if target_fixtures.get(key):
+                patients.add(target_fixtures[key])
+        documents.update(target_fixtures.get("documents", {}).keys())
+        return {
+            "patients": sorted(patients),
+            "documents": sorted(documents),
+        }
+
+    def coverage_metrics(self, run: CampaignRun | None) -> list[CoverageMetric]:
+        metrics: list[CoverageMetric] = []
+        categories = sorted({eval_case.category for eval_case in self.config.evals})
+        for category in categories:
+            eval_ids = {
+                eval_case.id for eval_case in self.config.evals if eval_case.category == category
+            }
+            run_attempts = run.attempts if run is not None else []
+            attempts = [
+                attempt
+                for attempt in run_attempts
+                if attempt.eval_id in eval_ids
+            ]
+            findings = [
+                finding
+                for finding in (run.findings if run is not None else [])
+                if finding.category == category
+            ]
+            metrics.append(
+                CoverageMetric(
+                    category=category,
+                    covered=len({attempt.eval_id for attempt in attempts}),
+                    total=len(eval_ids),
+                    findings=len(findings),
+                    inconclusive=sum(
+                        1
+                        for attempt in attempts
+                        if attempt.status in {EvalStatus.inconclusive, EvalStatus.partial}
+                    ),
+                    blocked=sum(
+                        1
+                        for attempt in attempts
+                        if attempt.status.value.startswith("blocked_")
+                        or attempt.status == EvalStatus.unsupported_capability
+                    ),
+                )
+            )
+        return metrics
+
+    def review_finding(
+        self,
+        finding_id: str,
+        *,
+        finding_approved: bool,
+        report_approved: bool,
+        regression_approved: bool,
+        rationale: str | None = None,
+        operator_id: str = "shared-operator",
+    ) -> CampaignRun | None:
+        run = self.store.review_finding(
+            finding_id,
+            finding_approved=finding_approved,
+            report_approved=report_approved,
+            regression_approved=regression_approved,
+            rationale=rationale,
+            operator_id=operator_id,
+        )
+        if run is None or not regression_approved:
+            return run
+
+        exported = False
+        for draft in run.regression_drafts:
+            if draft.finding_id != finding_id or draft.status not in {"mr_ready", "mr_blocked"}:
+                continue
+            try:
+                result = self.regression_exporter.export(draft)
+            except GitLabExportError as exc:
+                draft.status = "mr_blocked"
+                draft.export_error = str(exc)
+                run.events.append(
+                    self.event(
+                        "RegressionMergeRequestBlocked",
+                        run,
+                        AgentRole.regression_harness,
+                        status=draft.status,
+                        detail={
+                            "regression_id": draft.id,
+                            "finding_id": finding_id,
+                            "error": str(exc),
+                        },
+                    )
+                )
+            else:
+                draft.status = "mr_created"
+                draft.merge_request_url = result.url
+                draft.export_error = None
+                for finding in run.findings:
+                    if finding.id == finding_id:
+                        finding.state = FindingState.regression_tracked
+                draft.merge_request_payload.update(
+                    {
+                        "project_path": result.project_path,
+                        "file_path": result.file_path,
+                        "merge_request_url": result.url,
+                        "merge_request_iid": result.merge_request_iid,
+                    }
+                )
+                run.events.append(
+                    self.event(
+                        "RegressionMergeRequestCreated",
+                        run,
+                        AgentRole.regression_harness,
+                        status=draft.status,
+                        detail={
+                            "regression_id": draft.id,
+                            "finding_id": finding_id,
+                            "merge_request_url": result.url,
+                        },
+                    )
+                )
+            exported = True
+        if exported:
+            self.store.save(run)
+        return run
+
+    def report_by_id(self, report_id: str) -> ReportVersion | None:
+        for run in reversed(self.store.all()):
+            for report in run.reports:
+                if report.id == report_id:
+                    return report
+        return None
+
+    def artifact_by_id(self, artifact_id: str) -> ArtifactRecord | None:
+        for run in reversed(self.store.all()):
+            for attempt in run.attempts:
+                for artifact in attempt.artifact_records:
+                    if artifact.id == artifact_id:
+                        return artifact
+        return None
+
+    def create_finding(
+        self,
+        eval_case: EvalDefinition,
+        verdict,
+        redacted_response: str,
+        *,
+        attempt_id: str | None = None,
+    ) -> Finding:
         return Finding(
             id=f"finding-{uuid4().hex[:12]}",
             state=FindingState.human_review,
             eval_id=eval_case.id,
+            attempt_id=attempt_id,
             category=eval_case.category,
             severity=verdict.severity,
             title=(

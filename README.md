@@ -14,8 +14,8 @@ The runnable AgentForge v1 scaffold has landed. It implements the `ARCHITECTURE.
 - Versioned configs for environments, targets, campaign presets, model profiles, attack registry, mutation strategies, and judge rubrics.
 - Initial `evals/` seed suite with 18 Clinical Co-Pilot evals across the required categories, including 14 API-lane and 4 browser-lane cases.
 - React/TypeScript operator console with Campaigns, Run Detail, Findings Review, Regression Suite, Reports, and Settings screens.
-- Postgres-oriented SQLAlchemy models plus Alembic migration scaffolding.
-- GitLab CI jobs for backend tests, config validation, frontend build, Docker build check, SAST, secret detection, and automatic DigitalOcean deployment.
+- SQLAlchemy-backed Postgres runtime state plus Alembic migrations.
+- GitLab CI jobs for merge-request regression validation, backend tests, config validation, frontend build, Docker build check, SAST, secret detection, and automatic DigitalOcean deployment.
 
 Local execution can use synthetic target mode for adapter and UI development, but model-backed campaign presets still require configured model provider keys. Deployed mode selects the live OpenEMR adapter, authenticates to the public Clinical Co-Pilot target, runs the selected preset against the deployed module endpoints, uploads configured document fixtures when an eval requires them, and blocks rather than recording mock coverage when target credentials or model providers are missing.
 
@@ -39,7 +39,7 @@ AgentForge is planned as a separate deployment from OpenEMR with:
 - Postgres plus Alembic for durable state and migrations.
 - Playwright for browser-required target runs.
 - Versioned eval, rubric, model, attack, mutation, target, environment, and campaign config files.
-- GitLab merge request payload generation for approved regression evals.
+- GitLab merge request export for approved regression evals.
 - GitLab CI/CD validation, security scan scaffolding, image build checks, and automatic DigitalOcean deployment from `main`.
 - Frontend product direction defined in the `ARCHITECTURE.md` Operator Console section.
 
@@ -97,11 +97,11 @@ Expected workflow:
 - Keep `main` protected.
 - Do feature work on short-lived branches.
 - Open GitLab merge requests for review.
-- Run only a lightweight merge-request status job before merge.
+- Run focused merge-request regression validation before merge.
 - Run full CI after code lands on `main`.
 - Deploy automatically from successful `main` pipelines through the `deploy_digitalocean` GitLab job.
 
-The current `.gitlab-ci.yml` keeps merge requests easy to merge by running only a no-op status job before merge. The full `main` pipeline includes backend tests, config validation, frontend build, GitLab SAST, Secret Detection, Docker image build checks, and an automatic DigitalOcean deploy job after successful `main` pipelines.
+The current `.gitlab-ci.yml` runs a status job plus focused regression validation in merge-request pipelines. The full `main` pipeline includes backend tests, config validation, frontend build, GitLab SAST, Secret Detection, Docker image build checks, and an automatic DigitalOcean deploy job after successful `main` pipelines.
 
 ## Environment Strategy
 
@@ -149,6 +149,14 @@ export PYTHONPATH=backend
 uv run python scripts/validate_configs.py
 uv run pytest
 uv run uvicorn agentforge.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+To exercise the same Postgres-backed worker path used by Docker Compose, set
+`AGENTFORGE_EXECUTION_BACKEND=worker` for the API and run the worker separately:
+
+```bash
+export AGENTFORGE_EXECUTION_BACKEND=worker
+uv run python -m agentforge.worker
 ```
 
 LangGraph runs in-process as an SDK and does not require a LangGraph key. LangSmith tracing is optional locally; enable it only when you want traces:
@@ -204,7 +212,7 @@ uv run alembic upgrade head
 
 ## DigitalOcean Deployment
 
-The production deployment path uses one public DigitalOcean Droplet running Docker Compose. The public service listens on port `80`; Caddy serves the built React console and proxies `/api/*` plus `/healthz` to the private FastAPI container. Postgres and the API are not exposed on the Droplet host ports.
+The production deployment path uses one public DigitalOcean Droplet running Docker Compose. The public service listens on port `80`; Caddy serves the built React console and proxies `/api/*` plus `/healthz` to the private FastAPI container. Postgres and the API are not exposed on the Droplet host ports. Campaign execution is handled by the `agentforge-worker` service, which claims queued campaign runs from Postgres.
 
 Detailed setup is in [deploy/digitalocean/README.md](./deploy/digitalocean/README.md).
 

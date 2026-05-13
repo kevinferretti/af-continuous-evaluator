@@ -9,6 +9,7 @@ dist/
 frontend/.vite/
 frontend/dist/
 artifacts/
+agentforge-*.db
 screenshots/*.tmp.png
 playwright-report/
 test-results/

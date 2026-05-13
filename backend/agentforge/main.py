@@ -2,15 +2,20 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from agentforge.auth import authenticate_operator, configured_password, require_operator
 from agentforge.config_loader import load_config
 from agentforge.services.campaign import CampaignService
-from agentforge.services.campaign_store import InMemoryCampaignStore
+from agentforge.services.campaign_store import (
+    CampaignStore,
+    InMemoryCampaignStore,
+    SqlAlchemyCampaignStore,
+)
 
 
 class StartCampaignRequest(BaseModel):
@@ -18,7 +23,33 @@ class StartCampaignRequest(BaseModel):
 
 
 class ReviewFindingRequest(BaseModel):
-    approved: bool
+    approved: bool | None = None
+    finding_approved: bool | None = None
+    report_approved: bool | None = None
+    regression_approved: bool | None = None
+    rationale: str | None = None
+
+    def decision(self) -> dict[str, bool | str | None]:
+        fallback = self.approved
+        finding_approved = fallback if self.finding_approved is None else self.finding_approved
+        report_approved = fallback if self.report_approved is None else self.report_approved
+        regression_approved = (
+            fallback if self.regression_approved is None else self.regression_approved
+        )
+        if (
+            finding_approved is None
+            or report_approved is None
+            or regression_approved is None
+        ):
+            raise ValueError("review must include approved or all independent decisions")
+        if not finding_approved and (report_approved or regression_approved):
+            raise ValueError("report or regression approval requires finding approval")
+        return {
+            "finding_approved": finding_approved,
+            "report_approved": report_approved,
+            "regression_approved": regression_approved,
+            "rationale": self.rationale,
+        }
 
 
 class LoginRequest(BaseModel):
@@ -26,8 +57,10 @@ class LoginRequest(BaseModel):
 
 
 @lru_cache
-def get_store() -> InMemoryCampaignStore:
-    return InMemoryCampaignStore()
+def get_store() -> CampaignStore:
+    if os.getenv("AGENTFORGE_STORE") == "memory":
+        return InMemoryCampaignStore()
+    return SqlAlchemyCampaignStore()
 
 
 @lru_cache
@@ -105,7 +138,11 @@ def list_findings():
 
 @app.post("/api/findings/{finding_id}/review", dependencies=[Depends(require_operator)])
 def review_finding(finding_id: str, request: ReviewFindingRequest):
-    run = get_store().review_finding(finding_id, request.approved)
+    try:
+        decision = request.decision()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    run = get_service().review_finding(finding_id, **decision)
     if run is None:
         raise HTTPException(status_code=404, detail="No campaign run exists")
     return run
@@ -116,9 +153,42 @@ def list_reports():
     return get_service().get_console_state().reports
 
 
+@app.get("/api/reports/{report_id}/markdown", dependencies=[Depends(require_operator)])
+def export_report_markdown(report_id: str):
+    report = get_service().report_by_id(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if report.review_state != "approved_internal":
+        raise HTTPException(status_code=409, detail="Report is not approved for export")
+    return Response(
+        content=report.markdown,
+        media_type="text/markdown",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report.id}.md"',
+        },
+    )
+
+
 @app.get("/api/regressions", dependencies=[Depends(require_operator)])
 def list_regressions():
     return get_service().get_console_state().regression_drafts
+
+
+@app.get("/api/artifacts/{artifact_id}", dependencies=[Depends(require_operator)])
+def export_artifact(artifact_id: str):
+    artifact = get_service().artifact_by_id(artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    path = Path(artifact.physical_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Artifact file is missing")
+    return Response(
+        content=path.read_bytes(),
+        media_type=artifact.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{artifact.id}{path.suffix}"',
+        },
+    )
 
 
 @app.get("/api/settings", dependencies=[Depends(require_operator)])

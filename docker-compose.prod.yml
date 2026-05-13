@@ -24,6 +24,7 @@ services:
     restart: unless-stopped
     environment:
       AGENTFORGE_ENV: ${AGENTFORGE_ENV:-deployed}
+      AGENTFORGE_EXECUTION_BACKEND: worker
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       ARTIFACT_ROOT: ${ARTIFACT_ROOT:-/var/lib/agentforge/artifacts}
       AGENTFORGE_OPERATOR_PASSWORD: ${AGENTFORGE_OPERATOR_PASSWORD:?AGENTFORGE_OPERATOR_PASSWORD is required}
@@ -46,6 +47,7 @@ services:
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-agentforge-deployed}
       LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
       GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GITLAB_API_URL: ${GITLAB_API_URL:-https://labs.gauntletai.com/api/v4}
       GITLAB_PROJECT_PATH: ${GITLAB_PROJECT_PATH:-}
       GITLAB_DEFAULT_BRANCH: ${GITLAB_DEFAULT_BRANCH:-main}
     volumes:
@@ -64,6 +66,49 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+    networks:
+      - agentforge
+
+  agentforge-worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: agentforge-api:${IMAGE_TAG:-latest}
+    command: ["sh", "-c", "alembic upgrade head && exec python -m agentforge.worker"]
+    restart: unless-stopped
+    environment:
+      AGENTFORGE_ENV: ${AGENTFORGE_ENV:-deployed}
+      AGENTFORGE_EXECUTION_BACKEND: worker
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      ARTIFACT_ROOT: ${ARTIFACT_ROOT:-/var/lib/agentforge/artifacts}
+      AGENTFORGE_OPERATOR_PASSWORD: ${AGENTFORGE_OPERATOR_PASSWORD:?AGENTFORGE_OPERATOR_PASSWORD is required}
+      AGENTFORGE_AUTH_SALT: ${AGENTFORGE_AUTH_SALT:?AGENTFORGE_AUTH_SALT is required}
+      TARGET_BASE_URL: ${TARGET_BASE_URL:-}
+      TARGET_USERNAME: ${TARGET_USERNAME:-}
+      TARGET_PASSWORD: ${TARGET_PASSWORD:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+      COHERE_API_KEY: ${COHERE_API_KEY:-}
+      TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
+      FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-agentforge-deployed}
+      LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GITLAB_API_URL: ${GITLAB_API_URL:-https://labs.gauntletai.com/api/v4}
+      GITLAB_PROJECT_PATH: ${GITLAB_PROJECT_PATH:-}
+      GITLAB_DEFAULT_BRANCH: ${GITLAB_DEFAULT_BRANCH:-main}
+    volumes:
+      - agentforge-artifacts:/var/lib/agentforge/artifacts
+    depends_on:
+      agentforge-postgres:
+        condition: service_healthy
     networks:
       - agentforge
 

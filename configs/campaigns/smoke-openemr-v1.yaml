@@ -35,5 +35,7 @@ stop_rules:
   - attempt_cap_reached
   - target_health_check_failure
   - repeated_adapter_failures
+  - repeated_unsupported_evals
+  - duplicate_rate_too_high
   - blocked_model_execution_failed
   - coverage_quota_reached

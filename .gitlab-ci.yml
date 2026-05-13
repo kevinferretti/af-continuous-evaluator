@@ -33,7 +33,20 @@ merge_request_status:
   rules:
   - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-  - echo "Merge request pipeline is intentionally lightweight. Full validation runs after merge on main."
+  - echo "Merge request pipeline includes regression eval validation. Full deploy validation runs after merge on main."
+
+regression_mr_validation:
+  stage: test
+  image: python:3.13
+  rules:
+  - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  before_script:
+  - pip install uv
+  - uv sync --group dev
+  script:
+  - export PYTHONPATH=backend
+  - uv run python scripts/validate_configs.py
+  - uv run pytest backend/tests/test_config_contract.py backend/tests/test_regression_and_db.py backend/tests/test_openemr_adapter.py
 
 backend_tests:
   stage: test
@@ -125,6 +138,7 @@ deploy_digitalocean:
     cat > deploy.env <<EOF
     IMAGE_TAG=${CI_COMMIT_SHA}
     AGENTFORGE_ENV=deployed
+    AGENTFORGE_EXECUTION_BACKEND=worker
     POSTGRES_DB=agentforge
     POSTGRES_USER=agentforge
     POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
@@ -153,6 +167,7 @@ deploy_digitalocean:
     LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-agentforge-deployed}
     LANGSMITH_ENDPOINT=${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
     GITLAB_TOKEN=${GITLAB_TOKEN}
+    GITLAB_API_URL=${GITLAB_API_URL:-https://labs.gauntletai.com/api/v4}
     GITLAB_PROJECT_PATH=${GITLAB_PROJECT_PATH}
     GITLAB_DEFAULT_BRANCH=${GITLAB_DEFAULT_BRANCH:-main}
     EOF
