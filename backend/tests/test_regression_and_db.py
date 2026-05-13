@@ -1,9 +1,14 @@
 from agentforge.config_loader import load_config
 from agentforge.services.campaign import CampaignService
 from agentforge.services.campaign_store import InMemoryCampaignStore
+from fake_models import FakeChatModel
 
 
-def test_regression_draft_contains_gitlab_mr_payload(tmp_path) -> None:
+def test_regression_draft_contains_gitlab_mr_payload(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "agentforge.services.campaign.build_chat_model",
+        lambda _profile: FakeChatModel(),
+    )
     service = CampaignService(load_config(), InMemoryCampaignStore(), artifact_root=tmp_path)
     run = service.run_campaign("smoke-openemr-v1")
     draft = run.regression_drafts[0]

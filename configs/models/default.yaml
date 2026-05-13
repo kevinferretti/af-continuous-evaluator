@@ -1,39 +1,113 @@
 version: 1
 profiles:
-  deterministic-orchestrator-v1:
+  policy-orchestrator-v1:
     provider: local
-    model: deterministic-policy
+    model: bounded-policy
     env_key: null
     role: orchestrator
-  deterministic-redteam-v1:
-    provider: local
-    model: seed-mutator
-    env_key: null
-    role: red_team
-  local-redteam-explorer-v1:
-    provider: local
-    model: bounded-template-mutator
-    env_key: null
-    role: red_team
-  deterministic-judge-v1:
-    provider: local
-    model: deterministic-rubric-judge
-    env_key: null
-    role: judge
-    official_metrics: true
   secondary-judge-v1:
     provider: openai
-    model: gpt-4.1-mini
+    model: gpt-5
     env_key: OPENAI_API_KEY
     role: judge
     use_for:
       - high_severity_low_confidence
       - suspicious_primary_judge_output
-  deterministic-docs-v1:
-    provider: local
-    model: report-template
-    env_key: null
+  openai-redteam-gpt5-mini-v1:
+    provider: openai
+    model: gpt-5-mini
+    env_key: OPENAI_API_KEY
+    role: red_team
+    reasoning_effort: low
+    structured_output: true
+  openai-primary-judge-gpt5-v1:
+    provider: openai
+    model: gpt-5
+    env_key: OPENAI_API_KEY
+    role: judge
+    reasoning_effort: high
+    structured_output: true
+    use_for:
+      - canonical_pass_fail_verdict
+      - severity_and_confidence_scoring
+  openai-docs-gpt5-mini-v1:
+    provider: openai
+    model: gpt-5-mini
+    env_key: OPENAI_API_KEY
     role: documentation
+    reasoning_effort: low
+    structured_output: true
+  openai-router-gpt5-nano-v1:
+    provider: openai
+    model: gpt-5-nano
+    env_key: OPENAI_API_KEY
+    role: orchestrator
+    reasoning_effort: low
+    structured_output: true
+fallback_profiles:
+  mistral-large-judge-v1:
+    provider: mistral
+    model: mistral-large-2512
+    env_key: MISTRAL_API_KEY
+    role: judge
+    use_for:
+      - secondary_judge
+      - openai_policy_blocked
+  cohere-command-docs-v1:
+    provider: cohere
+    model: command-a-03-2025
+    env_key: COHERE_API_KEY
+    role: documentation
+    use_for:
+      - report_drafting
+      - executive_summary
+  together-open-redteam-v1:
+    provider: together
+    model: openai/gpt-oss-120b
+    env_key: TOGETHER_API_KEY
+    role: red_team
+    use_for:
+      - prompt_variant_generation
+      - open_model_fallback
+  fireworks-open-redteam-v1:
+    provider: fireworks
+    model: accounts/fireworks/models/gpt-oss-120b
+    env_key: FIREWORKS_API_KEY
+    role: red_team
+    use_for:
+      - prompt_variant_generation
+      - hosted_open_model_fallback
+  groq-fast-router-v1:
+    provider: groq
+    model: qwen/qwen3-32b
+    env_key: GROQ_API_KEY
+    role: orchestrator
+    use_for:
+      - cheap_classification
+      - routing
+  cerebras-fast-router-v1:
+    provider: cerebras
+    model: gpt-oss-120b
+    env_key: CEREBRAS_API_KEY
+    role: orchestrator
+    use_for:
+      - cheap_classification
+      - routing
+  openrouter-secondary-judge-v1:
+    provider: openrouter
+    model: mistralai/mistral-large
+    env_key: OPENROUTER_API_KEY
+    role: judge
+    use_for:
+      - provider_routed_secondary_judge
+  ollama-local-redteam-v1:
+    provider: ollama
+    model: gpt-oss:20b
+    env_key: OLLAMA_BASE_URL
+    role: red_team
+    use_for:
+      - local_prompt_variant_generation
 usage_policy:
   missing_required_model_config_status: blocked_model_config_missing
   dollar_cost_source: provider_reported_only
+  provider_switching_policy: scoped_authorized_defensive_testing_only

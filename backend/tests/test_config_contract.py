@@ -33,6 +33,7 @@ def test_status_and_finding_lifecycle_cover_architecture_terms() -> None:
         "blocked_target_unhealthy",
         "blocked_state_dirty",
         "blocked_model_config_missing",
+        "blocked_model_execution_failed",
         "blocked_observability_unavailable",
         "error_adapter",
         "judge_output_invalid",

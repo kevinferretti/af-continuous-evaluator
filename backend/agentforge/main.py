@@ -95,10 +95,7 @@ def start_campaign(request: StartCampaignRequest):
 
 @app.get("/api/campaigns/latest", dependencies=[Depends(require_operator)])
 def latest_campaign():
-    latest = get_store().latest()
-    if latest is None:
-        return get_service().run_campaign()
-    return latest
+    return get_store().latest()
 
 
 @app.get("/api/findings", dependencies=[Depends(require_operator)])

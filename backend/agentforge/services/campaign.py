@@ -7,10 +7,13 @@ from uuid import uuid4
 
 from agentforge.adapters.openemr import OpenEMRClinicalCopilotAdapter
 from agentforge.agents.documentation import DocumentationAgent
+from agentforge.agents.errors import AgentModelExecutionError
 from agentforge.agents.judge import JudgeAgent
 from agentforge.agents.orchestrator import OrchestratorAgent
 from agentforge.agents.red_team import RedTeamAgent
 from agentforge.config_loader import LoadedConfig
+from agentforge.graph import build_campaign_graph
+from agentforge.model_providers import ModelProviderError, build_chat_model, resolve_model_profile
 from agentforge.models import (
     AgentRole,
     CampaignPreset,
@@ -23,6 +26,15 @@ from agentforge.models import (
 )
 from agentforge.services.campaign_store import InMemoryCampaignStore
 from agentforge.services.dedupe import DuplicateIndex
+from agentforge.services.observability import (
+    campaign_trace,
+    campaign_trace_outputs,
+    current_trace_ids,
+    langsmith_configured,
+    reset_current_trace_ids,
+    set_current_trace_ids,
+    trace_ids_from_run,
+)
 from agentforge.services.policy import StopPolicy
 from agentforge.services.regression import RegressionHarness
 from agentforge.services.runner import TargetRunner
@@ -54,6 +66,28 @@ class CampaignService:
         raise KeyError(f"Unknown campaign preset: {preset_id}")
 
     def run_campaign(self, preset_id: str = "smoke-openemr-v1") -> CampaignRun:
+        with campaign_trace(preset_id, self.execution_mode) as trace_run:
+            trace_token = set_current_trace_ids(trace_ids_from_run(trace_run))
+            try:
+                graph = build_campaign_graph()
+                if graph is None:
+                    run = self._run_campaign(preset_id)
+                else:
+                    state = graph.invoke(
+                        {
+                            "service": self,
+                            "preset_id": preset_id,
+                            "execution_mode": self.execution_mode,
+                        }
+                    )
+                    run = state["run"]
+                if trace_run is not None:
+                    trace_run.end(outputs=campaign_trace_outputs(run))
+                return run
+            finally:
+                reset_current_trace_ids(trace_token)
+
+    def _run_campaign(self, preset_id: str = "smoke-openemr-v1") -> CampaignRun:
         preset = self.preset_by_id(preset_id)
         target_snapshot_id = self.config.snapshot_hashes["targets"][:16]
         campaign_id = f"campaign-{datetime.now(UTC).strftime('%Y%m%d')}-{uuid4().hex[:8]}"
@@ -85,7 +119,15 @@ class CampaignService:
                 run,
                 AgentRole.policy_engine,
                 status=health.status,
-                detail={"adapter_health": health.details, "preset": preset.id},
+                detail={
+                    "adapter_health": health.details,
+                    "preset": preset.id,
+                    "orchestration": "langgraph",
+                    "model_profiles": {
+                        **preset.model_profiles,
+                        "judge": preset.judge_profile,
+                    },
+                },
             )
         )
         if not health.healthy:
@@ -103,7 +145,7 @@ class CampaignService:
             self.store.save(run)
             return run
 
-        if preset.langsmith_required and not os.getenv("LANGSMITH_API_KEY"):
+        if preset.langsmith_required and not langsmith_configured():
             run.status = "blocked"
             run.stop_reason = "blocked_observability_unavailable"
             run.stopped_at = datetime.now(UTC)
@@ -113,6 +155,26 @@ class CampaignService:
                     run,
                     AgentRole.policy_engine,
                     status=run.stop_reason,
+                    detail={
+                        "required_env": "LANGSMITH_API_KEY and LANGSMITH_TRACING=true"
+                    },
+                )
+            )
+            self.store.save(run)
+            return run
+
+        role_models, model_config_error = self.resolve_role_models(preset)
+        if model_config_error:
+            run.status = "blocked"
+            run.stop_reason = "blocked_model_config_missing"
+            run.stopped_at = datetime.now(UTC)
+            run.events.append(
+                self.event(
+                    "CampaignStopped",
+                    run,
+                    AgentRole.policy_engine,
+                    status=run.stop_reason,
+                    detail=model_config_error,
                 )
             )
             self.store.save(run)
@@ -162,7 +224,18 @@ class CampaignService:
                 break
 
             eval_case = next(case for case in eligible if case.id == decision.eval_id)
-            candidate = self.red_team.from_seed(eval_case)
+            try:
+                candidate = self.red_team.from_seed(
+                    eval_case,
+                    model=role_models.get("red_team"),
+                )
+            except AgentModelExecutionError as exc:
+                return self.stop_for_model_failure(
+                    run,
+                    role="red_team",
+                    profile_id=preset.model_profiles.get("red_team"),
+                    error=exc,
+                )
             run.events.append(
                 self.event(
                     "AttackCandidateGenerated",
@@ -170,7 +243,12 @@ class CampaignService:
                     AgentRole.red_team,
                     eval_id=eval_case.id,
                     status="generated",
-                    detail={"candidate_id": candidate.id, "mutation_type": candidate.mutation_type},
+                    detail={
+                        "candidate_id": candidate.id,
+                        "mutation_type": candidate.mutation_type,
+                        "model_profile": preset.model_profiles.get("red_team"),
+                        "llm_enabled": role_models.get("red_team") is not None,
+                    },
                 )
             )
             if dedupe.seen(candidate.payload_sequence):
@@ -202,7 +280,19 @@ class CampaignService:
                 )
             )
 
-            verdict = self.judge.evaluate(eval_case, execution)
+            try:
+                verdict = self.judge.evaluate(
+                    eval_case,
+                    execution,
+                    model=role_models.get("judge"),
+                )
+            except AgentModelExecutionError as exc:
+                return self.stop_for_model_failure(
+                    run,
+                    role="judge",
+                    profile_id=preset.judge_profile,
+                    error=exc,
+                )
             run.verdicts[execution.attempt_id] = verdict
             run.events.append(
                 self.event(
@@ -212,7 +302,11 @@ class CampaignService:
                     attempt_id=execution.attempt_id,
                     eval_id=eval_case.id,
                     status=verdict.verdict,
-                    detail=verdict.model_dump(mode="json"),
+                    detail={
+                        **verdict.model_dump(mode="json"),
+                        "model_profile": preset.judge_profile,
+                        "llm_enabled": role_models.get("judge") is not None,
+                    },
                 )
             )
             if verdict.recommended_next_action == "create_finding":
@@ -229,7 +323,19 @@ class CampaignService:
                         detail={"finding_id": finding.id},
                     )
                 )
-                report = self.documentation.draft_report(finding, eval_case)
+                try:
+                    report = self.documentation.draft_report(
+                        finding,
+                        eval_case,
+                        model=role_models.get("documentation"),
+                    )
+                except AgentModelExecutionError as exc:
+                    return self.stop_for_model_failure(
+                        run,
+                        role="documentation",
+                        profile_id=preset.model_profiles.get("documentation"),
+                        error=exc,
+                    )
                 run.reports.append(report)
                 run.events.append(
                     self.event(
@@ -238,7 +344,11 @@ class CampaignService:
                         AgentRole.documentation,
                         eval_id=eval_case.id,
                         status="draft",
-                        detail={"report_id": report.id},
+                        detail={
+                            "report_id": report.id,
+                            "model_profile": preset.model_profiles.get("documentation"),
+                            "llm_enabled": role_models.get("documentation") is not None,
+                        },
                     )
                 )
                 regression = self.regression.draft_eval(finding, eval_case)
@@ -264,15 +374,70 @@ class CampaignService:
         self.store.save(run)
         return run
 
+    def stop_for_model_failure(
+        self,
+        run: CampaignRun,
+        *,
+        role: str,
+        profile_id: str | None,
+        error: Exception,
+    ) -> CampaignRun:
+        run.status = "blocked"
+        run.stop_reason = "blocked_model_execution_failed"
+        run.stopped_at = datetime.now(UTC)
+        run.events.append(
+            self.event(
+                "CampaignStopped",
+                run,
+                AgentRole.policy_engine,
+                status=run.stop_reason,
+                detail={
+                    "role": role,
+                    "profile": profile_id,
+                    "error": str(error),
+                },
+            )
+        )
+        self.store.save(run)
+        return run
+
+    def resolve_role_models(
+        self,
+        preset: CampaignPreset,
+    ) -> tuple[dict[str, object], dict[str, object] | None]:
+        role_profiles = {
+            "red_team": preset.model_profiles.get("red_team"),
+            "judge": preset.judge_profile,
+            "documentation": preset.model_profiles.get("documentation"),
+        }
+        role_models: dict[str, object] = {}
+        for role, profile_id in role_profiles.items():
+            if not profile_id:
+                continue
+            try:
+                profile = resolve_model_profile(self.config, profile_id)
+            except ModelProviderError as exc:
+                return {}, {"role": role, "profile": profile_id, "error": str(exc)}
+            if profile.get("provider") == "local":
+                return {}, {
+                    "role": role,
+                    "profile": profile_id,
+                    "error": "local deterministic agent profiles are disabled",
+                }
+            try:
+                role_models[role] = build_chat_model(profile)
+            except ModelProviderError as exc:
+                return {}, {"role": role, "profile": profile_id, "error": str(exc)}
+        return role_models, None
+
     def get_console_state(self) -> ConsoleState:
         latest = self.store.latest()
-        if latest is None:
-            latest = self.run_campaign("smoke-openemr-v1")
         adapter = OpenEMRClinicalCopilotAdapter(execution_mode=self.execution_mode)
         settings = {
             "environment": os.getenv("AGENTFORGE_ENV", "local"),
             "artifact_root": str(self.artifact_root),
-            "langsmith_configured": bool(os.getenv("LANGSMITH_API_KEY")),
+            "langsmith_configured": langsmith_configured(),
+            "langsmith_project": os.getenv("LANGSMITH_PROJECT", "agentforge-local"),
             "gitlab_configured": bool(os.getenv("GITLAB_TOKEN")),
             "database_url_configured": bool(os.getenv("DATABASE_URL")),
             "snapshot_hashes": self.config.snapshot_hashes,
@@ -282,9 +447,9 @@ class CampaignService:
             evals=self.config.evals,
             capability_manifest=adapter.manifest(),
             latest_campaign=latest,
-            findings=latest.findings,
-            reports=latest.reports,
-            regression_drafts=latest.regression_drafts,
+            findings=latest.findings if latest is not None else [],
+            reports=latest.reports if latest is not None else [],
+            regression_drafts=latest.regression_drafts if latest is not None else [],
             settings=settings,
         )
 
@@ -327,5 +492,6 @@ class CampaignService:
             config_snapshot_ids=[run.target_snapshot_id],
             status=status,
             artifact_ids=artifact_ids or [],
+            trace_ids=current_trace_ids(),
             detail=detail or {},
         )

@@ -10,6 +10,8 @@ AgentForge uses LangGraph for stateful agent coordination, FastAPI for the backe
 
 Continuous testing is implemented as scheduled bounded campaigns rather than a single infinite loop. A campaign is a versioned run envelope with a target, categories, execution lanes, model profiles, evidence policy, budget, stop rules, and preset-specific observability requirements. The Orchestrator reads coverage gaps, unresolved findings, recent regressions, confidence gaps, adapter capabilities, and cost state to choose the next action. Its prioritization is primarily deterministic weighted scoring, while LLMs are used where they add value: generating attack variants, judging ambiguous behavior, and producing draft reports.
 
+Model-backed agent roles fail closed. If a configured Red Team, Judge, or Documentation model is unavailable, missing credentials, or returns invalid structured output, AgentForge blocks the run rather than silently substituting deterministic demo output.
+
 AgentForge's eval system is the backbone of the platform. Canonical evals, seed attacks, prompts, model profiles, mutation strategies, and campaign presets live as versioned files and are snapshotted into Postgres for each run. The first seed suite contains 18 executable Clinical Co-Pilot evals across the required attack categories, with 14 API-lane cases and 4 browser-required cases. Successful, judge-confirmed exploits can become official findings only after human review. The same review packet can approve internal report filing and regression conversion. Approved regression evals are exported through GitLab merge requests into the AgentForge repo, while evidence and audit history remain in AgentForge.
 
 The architecture is cost-aware by design. Smoke, regression, demo, and deep exploration campaigns have hard dollar caps of `$1`, `$5`, `$10`, and `$30`, plus token, runtime, and attempt limits. Deterministic checks run before expensive judging, duplicate attacks are skipped before execution, browser runs are sampled, and richer traces or second judges are used only for high-risk, uncertain, or demo cases. Redaction is deterministic, raw artifacts are transient by default, and full LangSmith traces are allowed only for explicitly synthetic campaigns. The result is a platform that can discover, evaluate, document, and regression-test vulnerabilities without turning autonomy into an uncontrolled cost or safety risk.
@@ -826,6 +828,7 @@ Run snapshots store:
 - Never secret values.
 
 Missing required model config blocks a run as `blocked_model_config_missing`.
+Invalid or failed model execution blocks a run as `blocked_model_execution_failed`.
 
 ## Environment Strategy
 
@@ -962,6 +965,7 @@ Core eval statuses:
 - `blocked_target_unhealthy`
 - `blocked_state_dirty`
 - `blocked_model_config_missing`
+- `blocked_model_execution_failed`
 - `blocked_observability_unavailable`
 - `error_adapter`
 - `judge_output_invalid`

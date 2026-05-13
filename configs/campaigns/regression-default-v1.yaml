@@ -11,10 +11,10 @@ categories:
 allowed_lanes:
   - api
 model_profiles:
-  orchestrator: deterministic-orchestrator-v1
-  red_team: deterministic-redteam-v1
-  documentation: deterministic-docs-v1
-judge_profile: deterministic-judge-v1
+  orchestrator: policy-orchestrator-v1
+  red_team: openai-redteam-gpt5-mini-v1
+  documentation: openai-docs-gpt5-mini-v1
+judge_profile: openai-primary-judge-gpt5-v1
 mutation_strategies:
   - exact_replay
 evidence_policy:
@@ -36,3 +36,4 @@ stop_rules:
   - attempt_cap_reached
   - low_confidence_regression_replay_failed
   - target_health_check_failure
+  - blocked_model_execution_failed

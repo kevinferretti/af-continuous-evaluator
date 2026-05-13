@@ -12,6 +12,6 @@ cors:
     - http://127.0.0.1:5173
 developer_conveniences:
   synthetic_target: true
-  auto_seed_demo_run: true
+  auto_seed_demo_run: false
 observability:
   langsmith_required_by_default: false

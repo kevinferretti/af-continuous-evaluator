@@ -2,21 +2,22 @@ from __future__ import annotations
 
 from typing import Any, TypedDict
 
+from agentforge.models import CampaignRun
+
 
 class CampaignGraphState(TypedDict, total=False):
+    service: Any
+    preset_id: str
+    execution_mode: str
     campaign_id: str
     next_action: str
     eval_id: str
     events: list[dict[str, Any]]
+    run: CampaignRun
 
 
 def build_campaign_graph():
-    """Create a small LangGraph skeleton for v1 coordination.
-
-    The production campaign service keeps deterministic policy in regular Python so tests
-    can assert every transition. This graph preserves the architecture boundary and can be
-    expanded to durable worker execution without changing agent/service contracts.
-    """
+    """Create the LangGraph entrypoint used by campaign execution."""
     try:
         from langgraph.graph import END, StateGraph
     except Exception:
@@ -24,11 +25,29 @@ def build_campaign_graph():
 
     graph = StateGraph(CampaignGraphState)
 
-    def policy_node(state: CampaignGraphState) -> CampaignGraphState:
-        state["next_action"] = state.get("next_action", "run_seed_eval")
-        return state
+    def load_preset_node(state: CampaignGraphState) -> CampaignGraphState:
+        service = state["service"]
+        preset = service.preset_by_id(state.get("preset_id", "smoke-openemr-v1"))
+        return {
+            **state,
+            "preset_id": preset.id,
+            "execution_mode": service.execution_mode,
+            "next_action": "execute_campaign",
+        }
 
-    graph.add_node("policy", policy_node)
-    graph.set_entry_point("policy")
-    graph.add_edge("policy", END)
+    def execute_campaign_node(state: CampaignGraphState) -> CampaignGraphState:
+        service = state["service"]
+        run = service._run_campaign(state.get("preset_id", "smoke-openemr-v1"))
+        return {
+            **state,
+            "run": run,
+            "campaign_id": run.id,
+            "next_action": "completed",
+        }
+
+    graph.add_node("load_preset", load_preset_node)
+    graph.add_node("execute_campaign", execute_campaign_node)
+    graph.set_entry_point("load_preset")
+    graph.add_edge("load_preset", "execute_campaign")
+    graph.add_edge("execute_campaign", END)
     return graph.compile()

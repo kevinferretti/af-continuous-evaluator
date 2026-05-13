@@ -26,11 +26,18 @@ def main() -> int:
     missing = REQUIRED_CATEGORIES - set(category_counts)
     if missing:
         raise SystemExit(f"missing required categories: {sorted(missing)}")
+    model_profiles = set(config.model_profiles.get("profiles", {}))
     for preset in config.presets:
         unknown_categories = set(preset.categories) - REQUIRED_CATEGORIES
         if unknown_categories:
             raise SystemExit(
                 f"{preset.id} references unknown categories: {sorted(unknown_categories)}"
+            )
+        referenced_profiles = set(preset.model_profiles.values()) | {preset.judge_profile}
+        missing_profiles = referenced_profiles - model_profiles
+        if missing_profiles:
+            raise SystemExit(
+                f"{preset.id} references unknown model profiles: {sorted(missing_profiles)}"
             )
     print("config validation passed")
     print(f"evals={len(config.evals)} lanes={dict(lane_counts)} categories={dict(category_counts)}")

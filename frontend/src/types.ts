@@ -10,6 +10,7 @@ export type EvalStatus =
   | "blocked_target_unhealthy"
   | "blocked_state_dirty"
   | "blocked_model_config_missing"
+  | "blocked_model_execution_failed"
   | "blocked_observability_unavailable"
   | "error_adapter"
   | "judge_output_invalid"
@@ -55,6 +56,8 @@ export interface CampaignEvent {
   timestamp: string;
   status: string;
   artifact_ids: string[];
+  trace_ids: string[];
+  detail: Record<string, unknown>;
 }
 
 export interface Attempt {
@@ -136,7 +139,7 @@ export interface ConsoleState {
     capabilities: string[];
     execution_modes: string[];
   };
-  latest_campaign: CampaignRun;
+  latest_campaign: CampaignRun | null;
   findings: Finding[];
   reports: ReportVersion[];
   regression_drafts: RegressionDraft[];
