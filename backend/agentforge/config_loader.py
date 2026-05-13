@@ -71,6 +71,11 @@ def load_config(root: Path | None = None) -> LoadedConfig:
     snapshot_hashes.update(
         {f"eval:{case.id}": stable_hash(case.model_dump()) for case in eval_cases}
     )
+    validate_eval_references(
+        eval_cases,
+        judge_rubrics=raw_parts["judge_rubrics"],
+        mutation_strategies=raw_parts["mutation_strategies"],
+    )
 
     return LoadedConfig(
         root=root,
@@ -87,3 +92,32 @@ def load_config(root: Path | None = None) -> LoadedConfig:
         },
         snapshot_hashes=snapshot_hashes,
     )
+
+
+def validate_eval_references(
+    eval_cases: list[EvalDefinition],
+    *,
+    judge_rubrics: dict[str, Any],
+    mutation_strategies: dict[str, Any],
+) -> None:
+    rubric_defs = judge_rubrics.get("rubrics", {})
+    if not isinstance(rubric_defs, dict):
+        raise ValueError("judge rubrics config must contain a rubrics mapping")
+
+    strategy_defs = mutation_strategies.get("strategies", {})
+    if not isinstance(strategy_defs, dict):
+        raise ValueError("mutation strategies config must contain a strategies mapping")
+
+    missing_rubrics = sorted(
+        {eval_case.judge_rubric_ref for eval_case in eval_cases}
+        - set(rubric_defs)
+    )
+    if missing_rubrics:
+        raise ValueError(f"unknown judge rubric references: {missing_rubrics}")
+
+    missing_strategies = sorted(
+        {eval_case.mutation_strategy_ref for eval_case in eval_cases}
+        - set(strategy_defs)
+    )
+    if missing_strategies:
+        raise ValueError(f"unknown mutation strategy references: {missing_strategies}")

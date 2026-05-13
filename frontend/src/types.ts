@@ -102,6 +102,7 @@ export interface ReportVersion {
   version: number;
   markdown: string;
   approved: boolean;
+  review_state: "draft" | "approved_internal" | "rejected_false_positive";
 }
 
 export interface RegressionDraft {
@@ -119,6 +120,8 @@ export interface RegressionDraft {
 export interface CampaignRun {
   id: string;
   preset_id: string;
+  config_snapshot_hashes: Record<string, string>;
+  eval_snapshot_hashes: Record<string, string>;
   status: "running" | "completed" | "stopped" | "blocked";
   stop_reason?: string | null;
   started_at: string;

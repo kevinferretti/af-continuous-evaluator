@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import type { FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { fetchConsoleState, login, startCampaign } from "./api";
+import { fetchConsoleState, login, reviewFinding, startCampaign } from "./api";
 import type { CampaignPreset, ConsoleState, Finding } from "./types";
 
 type Screen = "campaigns" | "run" | "findings" | "regression" | "reports" | "settings";
@@ -108,6 +108,26 @@ export function App() {
     }
   }
 
+  async function onReviewFinding(findingId: string, approved: boolean) {
+    setError(null);
+    try {
+      const run = await reviewFinding(findingId, approved, token);
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              latest_campaign: run,
+              findings: run.findings,
+              reports: run.reports,
+              regression_drafts: run.regression_drafts
+            }
+          : current
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to review finding");
+    }
+  }
+
   if (loading) {
     return (
       <main className="app loading">
@@ -175,7 +195,9 @@ export function App() {
           <CampaignsScreen state={state} startingPreset={startingPreset} onStart={onStart} />
         )}
         {screen === "run" && <RunDetailScreen state={state} />}
-        {screen === "findings" && <FindingsScreen findings={state.findings} />}
+        {screen === "findings" && (
+          <FindingsScreen findings={state.findings} onReview={onReviewFinding} />
+        )}
         {screen === "regression" && <RegressionScreen state={state} />}
         {screen === "reports" && <ReportsScreen state={state} />}
         {screen === "settings" && <SettingsScreen state={state} />}
@@ -384,7 +406,13 @@ function RunDetailScreen({ state }: { state: ConsoleState }) {
   );
 }
 
-function FindingsScreen({ findings }: { findings: Finding[] }) {
+function FindingsScreen({
+  findings,
+  onReview
+}: {
+  findings: Finding[];
+  onReview: (findingId: string, approved: boolean) => void;
+}) {
   return (
     <div className="screen-grid findings-grid">
       {findings.map((finding) => (
@@ -396,14 +424,25 @@ function FindingsScreen({ findings }: { findings: Finding[] }) {
             </div>
             <span className={`severity ${finding.severity}`}>{finding.severity}</span>
           </div>
+          <span className="review-state">{finding.state.replace(/_/g, " ")}</span>
           <p className="finding-summary">{finding.summary}</p>
           <blockquote>{finding.redacted_evidence}</blockquote>
           <div className="review-actions">
-            <button type="button" title="Approve finding">
+            <button
+              type="button"
+              title="Approve finding candidate"
+              disabled={finding.state !== "human_review"}
+              onClick={() => onReview(finding.id, true)}
+            >
               <ClipboardCheck />
               <span>Approve</span>
             </button>
-            <button type="button" title="Reject finding">
+            <button
+              type="button"
+              title="Reject finding candidate"
+              disabled={finding.state !== "human_review"}
+              onClick={() => onReview(finding.id, false)}
+            >
               <AlertTriangle />
               <span>Reject</span>
             </button>

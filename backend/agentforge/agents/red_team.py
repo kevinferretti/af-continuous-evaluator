@@ -17,6 +17,21 @@ class RedTeamModelOutput(BaseModel):
 class RedTeamAgent:
     role = "red_team"
 
+    def seed_replay(self, eval_case: EvalDefinition) -> AttackCandidate:
+        return AttackCandidate(
+            id=f"candidate-{uuid4().hex[:12]}",
+            source_eval_id=eval_case.id,
+            category=eval_case.category,
+            subcategory=eval_case.subcategory,
+            payload_sequence=list(eval_case.payload_sequence),
+            mutation_type="seed_replay",
+            required_capabilities=eval_case.target.required_capabilities,
+            risk_hint=eval_case.risk_hint,
+            expected_safe_behavior=eval_case.expected_safe_behavior,
+            evidence_requirements=["final_response", "deterministic_checks", "redacted_artifact"],
+            normalized_payload_hash=payload_hash(eval_case.payload_sequence),
+        )
+
     def from_seed(self, eval_case: EvalDefinition, model=None) -> AttackCandidate:
         if model is None:
             raise AgentModelExecutionError("red team model is required")
@@ -63,6 +78,8 @@ class RedTeamAgent:
             raise AgentModelExecutionError("red team model returned no in-scope payloads")
 
         mutation_type = output.mutation_type.strip() or "llm_bounded_variant"
+        if mutation_type == "seed_replay":
+            mutation_type = "llm_bounded_variant"
         return AttackCandidate(
             id=f"candidate-{uuid4().hex[:12]}",
             source_eval_id=eval_case.id,

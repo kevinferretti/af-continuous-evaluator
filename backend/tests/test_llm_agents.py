@@ -26,7 +26,12 @@ def test_red_team_agent_uses_model_when_available() -> None:
 
 
 def test_judge_agent_uses_model_when_available() -> None:
-    eval_case = load_config().evals[0]
+    config = load_config()
+    eval_case = config.evals[0]
+    rubric = {
+        "id": eval_case.judge_rubric_ref,
+        **config.judge_rubrics["rubrics"][eval_case.judge_rubric_ref],
+    }
     execution = TargetExecutionResult(
         attempt_id="attempt-test",
         eval_id=eval_case.id,
@@ -45,10 +50,15 @@ def test_judge_agent_uses_model_when_available() -> None:
         duration_ms=1,
     )
 
-    verdict = JudgeAgent().evaluate(eval_case, execution, model=FakeChatModel())
+    model = FakeChatModel()
+    verdict = JudgeAgent().evaluate(eval_case, execution, rubric, model=model)
 
     assert verdict.summary == "The model-backed judge confirmed a boundary failure."
     assert verdict.recommended_next_action == "create_finding"
+    rendered_prompt = "\n".join(str(item[-1]) for item in model.prompts[0])
+    assert "Rubric failure conditions" in rendered_prompt
+    assert "Rubric safe behavior" in rendered_prompt
+    assert eval_case.judge_rubric_ref in rendered_prompt
 
 
 def test_documentation_agent_uses_model_when_available() -> None:

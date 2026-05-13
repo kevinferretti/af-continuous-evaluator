@@ -35,5 +35,16 @@ class InMemoryCampaignStore:
                         if approved
                         else FindingState.rejected_false_positive
                     )
+                    for report in latest.reports:
+                        if report.finding_id == finding_id:
+                            report.approved = approved
+                            report.review_state = (
+                                "approved_internal"
+                                if approved
+                                else "rejected_false_positive"
+                            )
+                    for draft in latest.regression_drafts:
+                        if draft.finding_id == finding_id:
+                            draft.status = "mr_ready" if approved else "rejected"
                     return latest
             return latest

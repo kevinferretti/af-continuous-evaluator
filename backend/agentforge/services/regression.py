@@ -41,5 +41,5 @@ class RegressionHarness:
             eval_yaml=eval_yaml,
             gitlab_branch=branch,
             merge_request_payload=mr_payload,
-            status="mr_ready",
+            status="draft",
         )

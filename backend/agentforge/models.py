@@ -94,6 +94,7 @@ class CampaignPreset(BaseModel):
     allowed_lanes: list[Lane]
     model_profiles: dict[str, str]
     judge_profile: str
+    secondary_judge_profile: str | None = None
     mutation_strategies: list[str]
     evidence_policy: EvidencePolicy
     langsmith_required: bool
@@ -329,6 +330,7 @@ class ReportVersion(BaseModel):
     version: int
     markdown: str
     approved: bool = False
+    review_state: Literal["draft", "approved_internal", "rejected_false_positive"] = "draft"
 
 
 class RegressionEvalDraft(BaseModel):
@@ -339,7 +341,14 @@ class RegressionEvalDraft(BaseModel):
     eval_yaml: dict[str, Any]
     gitlab_branch: str
     merge_request_payload: dict[str, Any]
-    status: Literal["draft", "mr_ready", "mr_created", "merged"] = "draft"
+    status: Literal[
+        "draft",
+        "human_review",
+        "mr_ready",
+        "mr_created",
+        "merged",
+        "rejected",
+    ] = "draft"
 
 
 class CampaignRun(BaseModel):
@@ -348,6 +357,8 @@ class CampaignRun(BaseModel):
     id: str
     preset_id: str
     target_snapshot_id: str
+    config_snapshot_hashes: dict[str, str] = Field(default_factory=dict)
+    eval_snapshot_hashes: dict[str, str] = Field(default_factory=dict)
     status: Literal["running", "completed", "stopped", "blocked"]
     started_at: datetime
     stopped_at: datetime | None = None

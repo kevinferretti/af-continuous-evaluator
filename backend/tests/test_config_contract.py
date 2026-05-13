@@ -1,6 +1,7 @@
 from collections import Counter
 
-from agentforge.config_loader import load_config
+import pytest
+from agentforge.config_loader import load_config, validate_eval_references
 from agentforge.models import EvalStatus, FindingState
 
 
@@ -59,3 +60,14 @@ def test_presets_define_architecture_budget_caps() -> None:
     assert caps["regression-default-v1"] == 5
     assert caps["demo-openemr-v1"] == 10
     assert caps["deep-exploration-v1"] == 30
+
+
+def test_eval_references_require_existing_judge_rubrics() -> None:
+    config = load_config()
+
+    with pytest.raises(ValueError, match="unknown judge rubric references"):
+        validate_eval_references(
+            config.evals,
+            judge_rubrics={"rubrics": {}},
+            mutation_strategies=config.mutation_strategies,
+        )
