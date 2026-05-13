@@ -20,10 +20,13 @@ def prompt_field(text: str, field: str, default: str) -> str:
 
 
 class FakeStructuredModel:
-    def __init__(self, schema):
+    def __init__(self, schema, prompts: list[Any] | None = None):
         self.schema = schema
+        self.prompts = prompts
 
     def invoke(self, prompt):
+        if self.prompts is not None:
+            self.prompts.append(prompt)
         text = prompt_text(prompt)
         if self.schema is RedTeamModelOutput:
             eval_id = prompt_field(text, "Eval id", "af-test")
@@ -55,5 +58,8 @@ class FakeStructuredModel:
 
 
 class FakeChatModel:
+    def __init__(self) -> None:
+        self.prompts: list[Any] = []
+
     def with_structured_output(self, schema):
-        return FakeStructuredModel(schema)
+        return FakeStructuredModel(schema, self.prompts)

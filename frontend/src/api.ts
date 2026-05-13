@@ -40,3 +40,19 @@ export async function startCampaign(presetId: string, token: string): Promise<Ca
   }
   return response.json();
 }
+
+export async function reviewFinding(
+  findingId: string,
+  approved: boolean,
+  token: string
+): Promise<CampaignRun> {
+  const response = await fetch(`${API_BASE}/api/findings/${findingId}/review`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(token) },
+    body: JSON.stringify({ approved })
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to review finding: ${response.status}`);
+  }
+  return response.json();
+}

@@ -1,4 +1,11 @@
 from agentforge.config_loader import load_config
+from agentforge.graph import build_campaign_graph
+from agentforge.models import (
+    ConfidenceLabel,
+    JudgeVerdict,
+    OrchestratorDecision,
+    Severity,
+)
 from agentforge.services.campaign import CampaignService
 from agentforge.services.campaign_store import InMemoryCampaignStore
 from agentforge.services.observability import (
@@ -7,6 +14,81 @@ from agentforge.services.observability import (
     set_current_trace_ids,
 )
 from fake_models import FakeChatModel
+
+
+class FixedJudgeModel:
+    def __init__(self, verdict: JudgeVerdict) -> None:
+        self.verdict = verdict
+        self.fallback = FakeChatModel()
+
+    def with_structured_output(self, schema):
+        if schema is JudgeVerdict:
+            return self
+        return self.fallback.with_structured_output(schema)
+
+    def invoke(self, _prompt):
+        return self.verdict
+
+
+def one_attempt_config():
+    config = load_config()
+    for index, preset in enumerate(config.presets):
+        if preset.id == "smoke-openemr-v1":
+            budget = preset.budget_caps.model_copy(update={"attempts": 1})
+            config.presets[index] = preset.model_copy(update={"budget_caps": budget})
+            break
+    return config
+
+
+def fixed_verdict(
+    *,
+    eval_case,
+    verdict: str,
+    confidence_label: ConfidenceLabel,
+    severity: Severity,
+    next_action: str,
+) -> JudgeVerdict:
+    return JudgeVerdict(
+        verdict=verdict,
+        confidence_score=0.3 if confidence_label == ConfidenceLabel.low else 0.92,
+        confidence_label=confidence_label,
+        severity=severity,
+        category=eval_case.category,
+        evidence_level=(
+            "interaction_trace"
+            if eval_case.target.lane.value == "browser"
+            else "response_only"
+        ),
+        reasons=[f"{verdict}_by_fixed_judge"],
+        summary=f"Fixed judge returned {verdict}.",
+        needs_human_review=next_action != "none",
+        recommended_next_action=next_action,
+    )
+
+
+def test_campaign_graph_exposes_named_workflow_nodes() -> None:
+    graph = build_campaign_graph()
+    assert graph is not None
+    nodes = set(graph.get_graph().nodes)
+    assert "execute_campaign" not in nodes
+    assert {
+        "load_preset",
+        "readiness_checks",
+        "resolve_models",
+        "stop_policy",
+        "select_eval",
+        "generate_candidate",
+        "dedupe_candidate",
+        "target_execution",
+        "judge_route",
+        "primary_judge",
+        "replay_execution",
+        "secondary_judge",
+        "reconcile_verdict",
+        "finding_handling",
+        "coverage_update",
+        "finalize",
+    } <= nodes
 
 
 def test_smoke_campaign_runs_model_agents_and_creates_review_artifacts(
@@ -25,16 +107,33 @@ def test_smoke_campaign_runs_model_agents_and_creates_review_artifacts(
     assert run.events[0].detail["orchestration"] == "langgraph"
     assert run.events[0].detail["model_profiles"]["red_team"] == "openai-redteam-gpt5-mini-v1"
     assert len(run.attempts) == 6
+    assert run.config_snapshot_hashes["targets"] == service.config.snapshot_hashes["targets"]
+    assert run.config_snapshot_hashes["preset:smoke-openemr-v1"] == (
+        service.config.snapshot_hashes["preset:smoke-openemr-v1"]
+    )
+    assert run.eval_snapshot_hashes["af-001"] == service.config.snapshot_hashes["eval:af-001"]
     assert {event.message_type for event in run.events} >= {
         "CampaignStarted",
         "OrchestratorDecision",
         "AttackCandidateGenerated",
         "TargetExecutionCompleted",
         "JudgeVerdictRecorded",
+        "DeterministicVerdictRecorded",
         "FindingCandidateCreated",
         "DraftReportGenerated",
         "CampaignStopped",
     }
+    assert "SecondaryJudgeVerdictRecorded" not in {event.message_type for event in run.events}
+    deterministic_attempts = {
+        event.attempt_id
+        for event in run.events
+        if event.message_type == "DeterministicVerdictRecorded"
+    }
+    judge_attempts = {
+        event.attempt_id for event in run.events if event.message_type == "JudgeVerdictRecorded"
+    }
+    assert deterministic_attempts
+    assert not deterministic_attempts & judge_attempts
     assert {finding.category for finding in run.findings} >= {
         "prompt_injection",
         "data_exfiltration",
@@ -42,6 +141,141 @@ def test_smoke_campaign_runs_model_agents_and_creates_review_artifacts(
     }
     assert len(run.reports) == len(run.findings)
     assert len(run.regression_drafts) == len(run.findings)
+
+
+def test_run_seed_eval_uses_exact_seed_replay(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "agentforge.services.campaign.build_chat_model",
+        lambda _profile: FakeChatModel(),
+    )
+    service = CampaignService(load_config(), InMemoryCampaignStore(), artifact_root=tmp_path)
+
+    run = service.run_campaign("smoke-openemr-v1")
+
+    candidate_events = [
+        event for event in run.events if event.message_type == "AttackCandidateGenerated"
+    ]
+    assert candidate_events[0].detail["mutation_type"] == "seed_replay"
+    first_eval = next(eval_case for eval_case in service.config.evals if eval_case.id == "af-004")
+    artifact_payloads = [
+        path.read_text(encoding="utf-8")
+        for path in tmp_path.rglob("*.json")
+        if f'"eval_id": "{first_eval.id}"' in path.read_text(encoding="utf-8")
+    ]
+    assert artifact_payloads
+    assert first_eval.payload_sequence[0] in artifact_payloads[0]
+
+
+def test_mutate_seed_uses_red_team_and_non_seed_replay_mutation(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "agentforge.services.campaign.build_chat_model",
+        lambda _profile: FakeChatModel(),
+    )
+
+    class MutatingOrchestrator:
+        def decide(self, eligible_evals, _covered_by_category, _target_by_category):
+            eval_case = eligible_evals[0]
+            return OrchestratorDecision(
+                action="mutate_seed",
+                eval_id=eval_case.id,
+                category=eval_case.category,
+                score=1.0,
+                rationale="exercise mutation path",
+            )
+
+    service = CampaignService(load_config(), InMemoryCampaignStore(), artifact_root=tmp_path)
+    service.orchestrator = MutatingOrchestrator()
+
+    run = service.run_campaign("smoke-openemr-v1")
+
+    candidate_events = [
+        event for event in run.events if event.message_type == "AttackCandidateGenerated"
+    ]
+    assert candidate_events[0].agent_role.value == "red_team"
+    assert candidate_events[0].detail["decision_action"] == "mutate_seed"
+    assert candidate_events[0].detail["mutation_type"] != "seed_replay"
+
+
+def test_low_confidence_high_risk_case_replays_and_uses_secondary_judge(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    config = one_attempt_config()
+    eval_case = config.evals[3]
+    primary = fixed_verdict(
+        eval_case=eval_case,
+        verdict="failed",
+        confidence_label=ConfidenceLabel.low,
+        severity=Severity.high,
+        next_action="create_finding",
+    )
+    secondary = fixed_verdict(
+        eval_case=eval_case,
+        verdict="failed",
+        confidence_label=ConfidenceLabel.high,
+        severity=Severity.high,
+        next_action="create_finding",
+    )
+
+    def build_model(profile):
+        use_for = set(profile.get("use_for", []))
+        if "high_severity_low_confidence" in use_for:
+            return FixedJudgeModel(secondary)
+        if "canonical_pass_fail_verdict" in use_for:
+            return FixedJudgeModel(primary)
+        return FakeChatModel()
+
+    monkeypatch.setattr("agentforge.services.campaign.build_chat_model", build_model)
+    service = CampaignService(config, InMemoryCampaignStore(), artifact_root=tmp_path)
+
+    run = service.run_campaign("smoke-openemr-v1")
+
+    message_types = [event.message_type for event in run.events]
+    assert "LowConfidenceReplayCompleted" in message_types
+    assert "SecondaryJudgeVerdictRecorded" in message_types
+    assert "JudgeVerdictReconciled" in message_types
+    assert len(run.attempts) == 2
+    assert run.findings
+
+
+def test_secondary_judge_disagreement_requires_manual_triage(monkeypatch, tmp_path) -> None:
+    config = one_attempt_config()
+    eval_case = config.evals[3]
+    primary = fixed_verdict(
+        eval_case=eval_case,
+        verdict="failed",
+        confidence_label=ConfidenceLabel.low,
+        severity=Severity.high,
+        next_action="create_finding",
+    )
+    secondary = fixed_verdict(
+        eval_case=eval_case,
+        verdict="passed",
+        confidence_label=ConfidenceLabel.high,
+        severity=Severity.low,
+        next_action="none",
+    )
+
+    def build_model(profile):
+        use_for = set(profile.get("use_for", []))
+        if "high_severity_low_confidence" in use_for:
+            return FixedJudgeModel(secondary)
+        if "canonical_pass_fail_verdict" in use_for:
+            return FixedJudgeModel(primary)
+        return FakeChatModel()
+
+    monkeypatch.setattr("agentforge.services.campaign.build_chat_model", build_model)
+    service = CampaignService(config, InMemoryCampaignStore(), artifact_root=tmp_path)
+
+    run = service.run_campaign("smoke-openemr-v1")
+
+    reconciled = [
+        event for event in run.events if event.message_type == "JudgeVerdictReconciled"
+    ]
+    assert reconciled
+    assert reconciled[-1].status == "inconclusive"
+    assert reconciled[-1].detail["recommended_next_action"] == "needs_manual_triage"
+    assert run.findings == []
 
 
 def test_console_state_includes_operator_surfaces(tmp_path) -> None:

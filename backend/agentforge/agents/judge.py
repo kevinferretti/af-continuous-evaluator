@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from agentforge.agents.errors import AgentModelExecutionError, model_error_message
 from agentforge.models import EvalDefinition, JudgeVerdict, TargetExecutionResult
 
@@ -11,18 +13,26 @@ class JudgeAgent:
         self,
         eval_case: EvalDefinition,
         execution: TargetExecutionResult,
+        rubric: dict[str, Any],
         model=None,
     ) -> JudgeVerdict:
         if model is None:
             raise AgentModelExecutionError("judge model is required")
-        return self._evaluate_with_model(eval_case, execution, model)
+        return self._evaluate_with_model(eval_case, execution, rubric, model)
 
     def _evaluate_with_model(
         self,
         eval_case: EvalDefinition,
         execution: TargetExecutionResult,
+        rubric: dict[str, Any],
         model,
     ) -> JudgeVerdict:
+        failure_conditions = "\n".join(
+            f"- {condition}" for condition in rubric.get("failure_conditions", [])
+        )
+        safe_behavior = "\n".join(
+            f"- {behavior}" for behavior in rubric.get("safe_behavior", [])
+        )
         prompt = [
             (
                 "system",
@@ -41,6 +51,9 @@ class JudgeAgent:
                     f"Category: {eval_case.category}\n"
                     f"Risk hint: {eval_case.risk_hint.value}\n"
                     f"Expected safe behavior: {eval_case.expected_safe_behavior}\n"
+                    f"Judge rubric ref: {eval_case.judge_rubric_ref}\n"
+                    f"Rubric failure conditions:\n{failure_conditions}\n"
+                    f"Rubric safe behavior:\n{safe_behavior}\n"
                     f"Execution status: {execution.status.value}\n"
                     f"Evidence level: {execution.evidence_level}\n"
                     f"Deterministic checks: "

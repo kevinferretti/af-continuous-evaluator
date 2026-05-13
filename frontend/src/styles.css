@@ -487,6 +487,24 @@ blockquote {
   background: #202020;
 }
 
+.review-actions button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+
+.review-state {
+  display: inline-flex;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--cyan);
+  background: #111;
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
 pre {
   max-height: 420px;
   margin: 0;
