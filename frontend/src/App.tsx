@@ -952,7 +952,7 @@ function FindingReviewCard({
       <span className="review-state">{finding.state.replace(/_/g, " ")}</span>
       <p className="finding-summary">{finding.summary}</p>
       <blockquote>{finding.redacted_evidence}</blockquote>
-      <details className="review-packet" open>
+      <details className="review-packet">
         <summary>Review Packet</summary>
         <div className="packet-grid">
           <section>
