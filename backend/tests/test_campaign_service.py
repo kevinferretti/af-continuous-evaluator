@@ -504,13 +504,13 @@ def test_deep_exploration_persists_recommendations_without_executing_them(
     monkeypatch.setenv("LANGSMITH_TRACING", "true")
     config = load_config()
     for index, preset in enumerate(config.presets):
-        if preset.id == "deep-exploration-v1":
+        if preset.id == "deep-exploration-bounded-v1":
             budget = preset.budget_caps.model_copy(update={"attempts": 1})
             config.presets[index] = preset.model_copy(update={"budget_caps": budget})
             break
     service = CampaignService(config, InMemoryCampaignStore(), artifact_root=tmp_path)
 
-    run = service.run_campaign("deep-exploration-v1")
+    run = service.run_campaign("deep-exploration-bounded-v1")
 
     assert len(run.attempts) == 1
     assert {recommendation.kind for recommendation in run.orchestrator_recommendations} == {

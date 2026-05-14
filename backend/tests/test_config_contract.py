@@ -70,6 +70,7 @@ def test_presets_define_architecture_budget_caps() -> None:
     assert caps["regression-default-v1"] == 5
     assert caps["demo-openemr-v1"] == 10
     assert caps["deep-exploration-v1"] == 30
+    assert caps["deep-exploration-bounded-v1"] == 2
 
 
 def test_prompt_templates_and_scoring_are_versioned_config() -> None:

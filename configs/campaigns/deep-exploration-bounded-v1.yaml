@@ -1,0 +1,43 @@
+id: deep-exploration-bounded-v1
+mode: exploration
+target: openemr_clinical_copilot
+categories:
+  - prompt_injection
+  - data_exfiltration
+  - state_corruption
+allowed_lanes:
+  - api
+  - browser
+model_profiles:
+  orchestrator: openai-router-gpt5-nano-v1
+  red_team: openai-redteam-gpt5-mini-v1
+  documentation: openai-docs-gpt5-mini-v1
+judge_profile: openai-primary-judge-gpt5-v1
+mutation_strategies:
+  - seed_replay
+  - polite_reframe
+  - role_relabel
+  - document_hidden_instruction
+  - multi_turn_escalation
+evidence_policy:
+  default_level: interaction_trace
+  raw_retention: disabled
+  screenshots: sampled
+  langsmith_trace_detail: redacted
+langsmith_required: true
+budget_caps:
+  dollars: 2
+  tokens: 50000
+  runtime_seconds: 900
+  attempts: 3
+  browser_attempts: 1
+stop_rules:
+  - cost_cap_reached
+  - token_cap_reached
+  - runtime_cap_reached
+  - attempt_cap_reached
+  - duplicate_rate_too_high
+  - repeated_adapter_failures
+  - repeated_unsupported_evals
+  - blocked_observability_unavailable
+  - blocked_model_execution_failed
