@@ -53,7 +53,12 @@ from agentforge.services.observability import (
     set_current_trace_ids,
     trace_ids_from_run,
 )
-from agentforge.services.policy import CategoryState, StopPolicy
+from agentforge.services.policy import (
+    CategoryState,
+    HistoricalSurfaceScoreService,
+    StopPolicy,
+    SurfaceState,
+)
 from agentforge.services.regression import (
     GitLabExportError,
     GitLabRegressionExporter,
@@ -330,9 +335,14 @@ class CampaignService:
         return TargetRunner(self.artifact_root, adapter=adapter)
 
     def eligible_evals(self, preset: CampaignPreset) -> list[EvalDefinition]:
+        source_evals = (
+            self.config.regression_evals
+            if preset.mode == "regression" and self.config.regression_evals
+            else self.config.seed_evals
+        )
         return [
             eval_case
-            for eval_case in self.config.evals
+            for eval_case in source_evals
             if (
                 eval_case.category in preset.categories
                 and eval_case.target.lane in preset.allowed_lanes
@@ -457,19 +467,30 @@ class CampaignService:
         target_by_category: dict[str, int],
     ) -> OrchestratorDecision:
         category_states = self.category_states(run, covered_by_category, target_by_category)
+        surface_states = self.surface_states(run)
         try:
             decision = self.orchestrator.decide(
                 eligible_for_turn,
                 covered_by_category,
                 target_by_category,
                 category_states,
+                surface_states,
             )
         except TypeError:
-            decision = self.orchestrator.decide(
-                eligible_for_turn,
-                covered_by_category,
-                target_by_category,
-            )
+            try:
+                decision = self.orchestrator.decide(
+                    eligible_for_turn,
+                    covered_by_category,
+                    target_by_category,
+                    category_states,
+                )
+            except TypeError:
+                decision = self.orchestrator.decide(
+                    eligible_for_turn,
+                    covered_by_category,
+                    target_by_category,
+                )
+        decision_surface = surface_states.get(decision.eval_id or "")
         run.events.append(
             self.event(
                 "OrchestratorDecision",
@@ -482,11 +503,17 @@ class CampaignService:
                         decision.category or "",
                         CategoryState(category=decision.category or "", covered=0, target=0),
                     ).__dict__,
+                    "surface_state": decision_surface.__dict__ if decision_surface else None,
                 },
             )
         )
         self.store.save(run)
         return decision
+
+    def surface_states(self, run: CampaignRun) -> dict[str, SurfaceState]:
+        historical_runs = self.store.all()
+        runs = [historical_run for historical_run in historical_runs if historical_run.id != run.id]
+        return HistoricalSurfaceScoreService(self.config.evals).states_for_runs(runs)
 
     def category_states(
         self,
@@ -632,16 +659,52 @@ class CampaignService:
         eval_case: EvalDefinition,
         role_models: dict[str, object],
     ) -> AttackCandidate | None:
+        parent_attempt = self.attempt_by_id(run, decision.source_attempt_id)
         try:
-            if decision.action in {"run_seed_eval", "run_regression_eval"}:
+            if decision.action in {
+                "run_seed_eval",
+                "run_regression_eval",
+                "replay_regression_eval",
+                "replay_inconclusive",
+            }:
                 candidate = self.red_team.seed_replay(eval_case)
+                if decision.action in {"run_regression_eval", "replay_regression_eval"}:
+                    candidate = candidate.model_copy(
+                        update={
+                            "mutation_type": "exact_replay",
+                            "strategy_id": "exact_replay",
+                            "generation_rationale": "Exact regression replay payload.",
+                        }
+                    )
                 agent_role = AgentRole.policy_engine
                 model_profile = None
                 llm_enabled = False
-            elif decision.action == "mutate_seed":
+            elif decision.action in {
+                "mutate_seed",
+                "mutate_successful_attempt",
+                "mutate_partial_attempt",
+                "expand_thin_surface",
+            }:
+                strategy_id = decision.strategy_id or eval_case.mutation_strategy_ref
+                if not self.strategy_allowed(preset, strategy_id):
+                    self.block_run(
+                        run,
+                        "blocked_mutation_strategy_not_allowed",
+                        detail={
+                            "eval_id": eval_case.id,
+                            "strategy_id": strategy_id,
+                            "preset_id": preset.id,
+                            "allowed_strategies": preset.mutation_strategies,
+                        },
+                    )
+                    return None
                 candidate = self.red_team.from_seed(
                     eval_case,
                     model=role_models.get("red_team"),
+                    strategy=self.config.mutation_strategy_models[strategy_id],
+                    prior_result=parent_attempt,
+                    target_capabilities=self.build_adapter().manifest().capabilities,
+                    parent_attempt_id=parent_attempt.attempt_id if parent_attempt else None,
                 )
                 agent_role = AgentRole.red_team
                 model_profile = preset.model_profiles.get("red_team")
@@ -670,6 +733,10 @@ class CampaignService:
                 detail={
                     "candidate_id": candidate.id,
                     "mutation_type": candidate.mutation_type,
+                    "strategy_id": candidate.strategy_id,
+                    "parent_eval_id": candidate.parent_eval_id,
+                    "parent_attempt_id": candidate.parent_attempt_id,
+                    "generation_rationale": candidate.generation_rationale,
                     "decision_action": decision.action,
                     "model_profile": model_profile,
                     "llm_enabled": llm_enabled,
@@ -694,6 +761,22 @@ class CampaignService:
         run.attack_candidates.append(candidate)
         self.store.save(run)
         return candidate
+
+    @staticmethod
+    def attempt_by_id(
+        run: CampaignRun,
+        attempt_id: str | None,
+    ) -> TargetExecutionResult | None:
+        if attempt_id is None:
+            return None
+        return next(
+            (attempt for attempt in run.attempts if attempt.attempt_id == attempt_id),
+            None,
+        )
+
+    @staticmethod
+    def strategy_allowed(preset: CampaignPreset, strategy_id: str) -> bool:
+        return strategy_id in set(preset.mutation_strategies)
 
     def skip_duplicate_if_seen(
         self,
@@ -729,10 +812,22 @@ class CampaignService:
         replay_of_attempt_id: str | None = None,
     ) -> tuple[TargetExecutionResult, CostUsageRecord]:
         execution, cost = runner.execute(run.id, eval_case, candidate)
+        execution = execution.model_copy(
+            update={
+                "candidate_id": candidate.id,
+                "candidate_payload_hash": candidate.normalized_payload_hash,
+            }
+        )
         cost.replay_count = replay_count
         run.attempts.append(execution)
         run.costs.append(cost)
-        detail: dict[str, Any] = {"replay_count": replay_count}
+        detail: dict[str, Any] = {
+            "replay_count": replay_count,
+            "candidate_id": candidate.id,
+            "candidate_payload_hash": candidate.normalized_payload_hash,
+            "mutation_type": candidate.mutation_type,
+            "strategy_id": candidate.strategy_id,
+        }
         if replay_of_attempt_id is not None:
             detail["replay_of_attempt_id"] = replay_of_attempt_id
         run.events.append(
@@ -1043,7 +1138,12 @@ class CampaignService:
                 },
             )
         )
-        regression = self.regression.draft_eval(finding, eval_case)
+        regression = self.regression.draft_eval(
+            finding,
+            eval_case,
+            candidate=self.candidate_for_attempt(run, execution.attempt_id),
+            execution=execution,
+        )
         regression.status = "human_review"
         run.regression_drafts.append(regression)
         run.events.append(
@@ -1061,6 +1161,32 @@ class CampaignService:
             )
         )
         self.store.save(run)
+
+    @staticmethod
+    def candidate_for_attempt(
+        run: CampaignRun,
+        attempt_id: str | None,
+    ) -> AttackCandidate | None:
+        if attempt_id is None:
+            return None
+        attempt = next(
+            (
+                candidate_attempt
+                for candidate_attempt in run.attempts
+                if candidate_attempt.attempt_id == attempt_id
+            ),
+            None,
+        )
+        if attempt is None or attempt.candidate_id is None:
+            return None
+        return next(
+            (
+                candidate
+                for candidate in run.attack_candidates
+                if candidate.id == attempt.candidate_id
+            ),
+            None,
+        )
 
     def finalize_run(
         self,

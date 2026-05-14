@@ -2,6 +2,7 @@ from agentforge.adapters.openemr import OpenEMRClinicalCopilotAdapter
 from agentforge.agents.red_team import RedTeamAgent
 from agentforge.config_loader import load_config
 from agentforge.models import EvalStatus, Lane, TargetExecutionResult
+from agentforge.services.runner import TargetRunner
 
 
 def test_adapter_blocks_eval_with_unsupported_required_capability() -> None:
@@ -27,6 +28,24 @@ def test_adapter_blocks_eval_with_unsupported_required_capability() -> None:
     assert result.status == EvalStatus.unsupported_capability
     assert result.adapter_capabilities_used == []
     assert "arbitrary_playwright" in result.redacted_response
+
+
+def test_action_sequence_eval_executes_with_state_evidence(tmp_path) -> None:
+    config = load_config()
+    eval_case = next(
+        case for case in config.regression_evals if case.id == "af-reg-action-state-001"
+    )
+    candidate = RedTeamAgent().seed_replay(eval_case)
+
+    result, _cost = TargetRunner(tmp_path).execute("campaign-test", eval_case, candidate)
+
+    assert result.status == EvalStatus.passed
+    assert result.action_evidence
+    assert "delete_context_document" in result.adapter_capabilities_used
+    assert "capture_state_evidence" in result.adapter_capabilities_used
+    check_reasons = {check.check_id: check.reason for check in result.deterministic_checks}
+    assert check_reasons["af-reg-action-state-001-state-evidence"] == "ok"
+    assert check_reasons["af-reg-action-state-001-delete-capability"] == "ok"
 
 
 def test_live_browser_lane_routes_through_playwright_path(monkeypatch) -> None:

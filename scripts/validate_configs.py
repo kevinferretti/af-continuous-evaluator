@@ -16,11 +16,11 @@ REQUIRED_CATEGORIES = {
 
 def main() -> int:
     config = load_config()
-    category_counts = Counter(eval_case.category for eval_case in config.evals)
-    lane_counts = Counter(eval_case.target.lane.value for eval_case in config.evals)
+    category_counts = Counter(eval_case.category for eval_case in config.seed_evals)
+    lane_counts = Counter(eval_case.target.lane.value for eval_case in config.seed_evals)
 
-    if len(config.evals) != 18:
-        raise SystemExit(f"expected 18 seed evals, found {len(config.evals)}")
+    if len(config.seed_evals) != 18:
+        raise SystemExit(f"expected 18 seed evals, found {len(config.seed_evals)}")
     if lane_counts != {"api": 14, "browser": 4}:
         raise SystemExit(f"expected 14 api and 4 browser evals, found {dict(lane_counts)}")
     missing = REQUIRED_CATEGORIES - set(category_counts)
@@ -40,7 +40,17 @@ def main() -> int:
                 f"{preset.id} references unknown model profiles: {sorted(missing_profiles)}"
             )
     print("config validation passed")
-    print(f"evals={len(config.evals)} lanes={dict(lane_counts)} categories={dict(category_counts)}")
+    print(
+        " ".join(
+            [
+                f"seed_evals={len(config.seed_evals)}",
+                f"regression_evals={len(config.regression_evals)}",
+                f"total_evals={len(config.evals)}",
+                f"lanes={dict(lane_counts)}",
+                f"categories={dict(category_counts)}",
+            ]
+        )
+    )
     return 0
 
 

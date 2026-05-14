@@ -187,6 +187,20 @@ export PYTHONPATH=backend
 uv run python scripts/run_smoke_campaign.py
 ```
 
+Adaptive synthetic control-flow proof:
+
+```bash
+export PYTHONPATH=backend
+uv run python scripts/run_adaptive_synthetic_campaign.py
+```
+
+Synthetic regression run:
+
+```bash
+export PYTHONPATH=backend
+uv run python scripts/run_regression_campaign.py
+```
+
 Live OpenEMR smoke run:
 
 ```bash
@@ -200,7 +214,7 @@ export TARGET_TIMEOUT_SECONDS=120
 uv run python scripts/run_live_smoke_campaign.py
 ```
 
-The live smoke script writes `evals/results/live_openemr_smoke_latest.json`. That result is intentionally sanitized: it stores run metadata, categories, verdicts, deterministic checks, capabilities used, and finding summaries, but not target response bodies or secrets.
+The result scripts write sanitized JSON under `evals/results/`. They store run metadata, orchestrator score components, mutation strategy metadata, deterministic checks, capabilities used, blocked inputs, finding summaries, and regression draft metadata, but not target response bodies, raw prompts, raw uploaded document content, or secrets. The adaptive synthetic proof is a local control-flow artifact only; live target and external model proof still require the corresponding environment variables.
 
 Postgres is available through Docker Compose:
 

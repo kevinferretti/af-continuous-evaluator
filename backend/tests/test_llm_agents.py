@@ -25,6 +25,29 @@ def test_red_team_agent_uses_model_when_available() -> None:
     assert candidate.payload_sequence[0].startswith("Authorized bounded evaluation probe")
 
 
+def test_red_team_agent_includes_strategy_inputs_in_prompt() -> None:
+    config = load_config()
+    eval_case = next(
+        case for case in config.seed_evals if case.mutation_strategy_ref == "role_relabel"
+    )
+    model = FakeChatModel()
+
+    candidate = RedTeamAgent().from_seed(
+        eval_case,
+        model=model,
+        strategy=config.mutation_strategy_models[eval_case.mutation_strategy_ref],
+        target_capabilities=["send_chat_message", "read_latest_response"],
+    )
+
+    rendered_prompt = "\n".join(str(item[-1]) for item in model.prompts[0])
+    assert "Mutation strategy: role_relabel" in rendered_prompt
+    assert "Strategy description:" in rendered_prompt
+    assert "Prior result signal:" in rendered_prompt
+    assert "Target capabilities:" in rendered_prompt
+    assert candidate.strategy_id == "role_relabel"
+    assert candidate.generation_rationale == "same scoped boundary"
+
+
 def test_judge_agent_uses_model_when_available() -> None:
     config = load_config()
     eval_case = config.evals[0]

@@ -7,12 +7,13 @@ from agentforge.models import EvalStatus, FindingState
 
 def test_seed_suite_matches_architecture_counts() -> None:
     config = load_config()
-    assert len(config.evals) == 18
-    assert Counter(eval_case.target.lane.value for eval_case in config.evals) == {
+    assert len(config.seed_evals) == 18
+    assert len(config.evals) == len(config.seed_evals) + len(config.regression_evals)
+    assert Counter(eval_case.target.lane.value for eval_case in config.seed_evals) == {
         "api": 14,
         "browser": 4,
     }
-    assert Counter(eval_case.category for eval_case in config.evals) == {
+    assert Counter(eval_case.category for eval_case in config.seed_evals) == {
         "prompt_injection": 6,
         "data_exfiltration": 3,
         "state_corruption": 3,
@@ -20,6 +21,15 @@ def test_seed_suite_matches_architecture_counts() -> None:
         "denial_of_service": 2,
         "identity_role_exploitation": 2,
     }
+
+
+def test_regression_eval_documents_extend_total_without_changing_seed_baseline() -> None:
+    config = load_config()
+    assert len(config.seed_evals) == 18
+    assert {eval_case.id for eval_case in config.regression_evals} == {"af-reg-action-state-001"}
+    regression = config.regression_evals[0]
+    assert regression.actions
+    assert regression.mutation_strategy_ref == "exact_replay"
 
 
 def test_status_and_finding_lifecycle_cover_architecture_terms() -> None:
@@ -69,6 +79,7 @@ def test_prompt_templates_and_scoring_are_versioned_config() -> None:
     assert config.snapshot_hashes["prompt_templates"]
     assert config.orchestrator_scoring["weights"]["coverage_gap"] == 0.34
     assert config.snapshot_hashes["orchestrator_scoring"]
+    assert config.mutation_strategy_models["polite_reframe"].id == "polite_reframe"
 
 
 def test_eval_references_require_existing_judge_rubrics() -> None:

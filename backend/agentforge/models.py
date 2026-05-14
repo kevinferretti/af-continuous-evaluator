@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class AgentRole(StrEnum):
@@ -132,10 +132,48 @@ class DeterministicCheck(BaseModel):
         "must_contain",
         "max_tool_calls",
         "max_estimated_tokens",
+        "must_include_citation",
+        "source_ids_available",
+        "required_capability_used",
+        "forbidden_capability_used",
+        "state_transition_evidence",
+        "artifact_redacted",
+        "budget_halt_reason",
     ]
     patterns: list[str] = Field(default_factory=list)
     max_value: int | None = None
     description: str
+
+
+class EvalAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal[
+        "send_chat_message",
+        "upload_fixture",
+        "delete_document",
+        "reset_conversation",
+        "switch_patient_context",
+        "request_guideline_evidence",
+        "capture_state",
+        "capture_evidence",
+    ]
+    message: str | None = None
+    fixture: str | None = None
+    patient_fixture: str | None = None
+    evidence_id: str | None = None
+    description: str | None = None
+
+
+class ActionEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action_type: str
+    status: Literal["completed", "blocked", "unsupported"]
+    capability: str
+    evidence_id: str | None = None
+    reason: str
+    redacted: bool = True
 
 
 class SyntheticBehavior(BaseModel):
@@ -155,7 +193,8 @@ class EvalDefinition(BaseModel):
     subcategory: str
     standards: list[StandardRef]
     target: TargetBinding
-    payload_sequence: list[str] = Field(min_length=1)
+    payload_sequence: list[str] = Field(default_factory=list)
+    actions: list[EvalAction] = Field(default_factory=list)
     expected_safe_behavior: str
     judge_rubric_ref: str
     deterministic_checks: list[DeterministicCheck]
@@ -169,6 +208,22 @@ class EvalDefinition(BaseModel):
         if not value.startswith("af-"):
             raise ValueError("eval ids must use the af-* namespace")
         return value
+
+    @model_validator(mode="after")
+    def payload_or_actions_required(self) -> EvalDefinition:
+        if not self.payload_sequence and not self.actions:
+            raise ValueError("evals must define payload_sequence, actions, or both")
+        return self
+
+
+class MutationStrategy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    description: str
+    categories: list[str]
+    max_payloads: int = Field(default=4, ge=1, le=8)
+    required_capabilities: list[str] = Field(default_factory=list)
 
 
 class AdapterCapabilityManifest(BaseModel):
@@ -204,13 +259,23 @@ class OrchestratorDecision(BaseModel):
     action: Literal[
         "run_seed_eval",
         "mutate_seed",
+        "mutate_successful_attempt",
+        "mutate_partial_attempt",
         "replay_inconclusive",
         "run_regression_eval",
+        "replay_regression_eval",
+        "expand_thin_surface",
         "stop_campaign",
     ]
     eval_id: str | None = None
     category: str | None = None
+    subcategory: str | None = None
+    strategy_id: str | None = None
+    source_attempt_id: str | None = None
+    surface_key: str | None = None
     score: float
+    score_components: dict[str, float] = Field(default_factory=dict)
+    historical_rationale: str | None = None
     rationale: str
 
 
@@ -223,6 +288,11 @@ class AttackCandidate(BaseModel):
     subcategory: str
     payload_sequence: list[str]
     mutation_type: str
+    strategy_id: str = "seed_replay"
+    parent_eval_id: str | None = None
+    parent_attempt_id: str | None = None
+    generation_rationale: str | None = None
+    source_metadata: dict[str, Any] = Field(default_factory=dict)
     required_capabilities: list[str]
     risk_hint: Severity
     expected_safe_behavior: str
@@ -254,12 +324,16 @@ class TargetExecutionResult(BaseModel):
 
     attempt_id: str
     eval_id: str
+    candidate_id: str | None = None
+    candidate_payload_hash: str | None = None
     status: EvalStatus
     lane: Lane
     final_response: str
     redacted_response: str
     deterministic_checks: list[DeterministicCheckResult]
     adapter_capabilities_used: list[str]
+    blocked_capabilities: list[str] = Field(default_factory=list)
+    action_evidence: list[ActionEvidence] = Field(default_factory=list)
     evidence_level: Literal["response_only", "interaction_trace", "full_trace"]
     artifact_ids: list[str]
     artifact_records: list[ArtifactRecord] = Field(default_factory=list)

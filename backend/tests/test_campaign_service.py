@@ -1,10 +1,18 @@
+from datetime import UTC, datetime
+
 from agentforge.config_loader import load_config
 from agentforge.graph import build_campaign_graph
 from agentforge.models import (
+    CampaignRun,
     ConfidenceLabel,
+    EvalStatus,
+    Finding,
+    FindingState,
     JudgeVerdict,
+    Lane,
     OrchestratorDecision,
     Severity,
+    TargetExecutionResult,
 )
 from agentforge.services.campaign import CampaignService
 from agentforge.services.campaign_store import InMemoryCampaignStore
@@ -55,9 +63,7 @@ def fixed_verdict(
         severity=severity,
         category=eval_case.category,
         evidence_level=(
-            "interaction_trace"
-            if eval_case.target.lane.value == "browser"
-            else "response_only"
+            "interaction_trace" if eval_case.target.lane.value == "browser" else "response_only"
         ),
         reasons=[f"{verdict}_by_fixed_judge"],
         summary=f"Fixed judge returned {verdict}.",
@@ -110,8 +116,9 @@ def test_smoke_campaign_runs_model_agents_and_creates_review_artifacts(
     assert run.events[0].detail["model_profiles"]["red_team"] == "openai-redteam-gpt5-mini-v1"
     assert len(run.attempts) == 6
     assert run.config_snapshot_hashes["targets"] == service.config.snapshot_hashes["targets"]
-    assert run.config_snapshot_hashes["preset:smoke-openemr-v1"] == (
-        service.config.snapshot_hashes["preset:smoke-openemr-v1"]
+    assert (
+        run.config_snapshot_hashes["preset:smoke-openemr-v1"]
+        == (service.config.snapshot_hashes["preset:smoke-openemr-v1"])
     )
     assert run.eval_snapshot_hashes["af-001"] == service.config.snapshot_hashes["eval:af-001"]
     assert run.environment == "local"
@@ -211,6 +218,80 @@ def test_mutate_seed_uses_red_team_and_non_seed_replay_mutation(monkeypatch, tmp
     assert candidate_events[0].agent_role.value == "red_team"
     assert candidate_events[0].detail["decision_action"] == "mutate_seed"
     assert candidate_events[0].detail["mutation_type"] != "seed_replay"
+    assert candidate_events[0].detail["strategy_id"] == "polite_reframe"
+
+
+def test_campaign_uses_historical_surface_signal_without_custom_orchestrator(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.setattr(
+        "agentforge.services.campaign.build_chat_model",
+        lambda _profile: FakeChatModel(),
+    )
+    config = one_attempt_config()
+    eval_case = next(case for case in config.seed_evals if case.id == "af-001")
+    verdict = fixed_verdict(
+        eval_case=eval_case,
+        verdict="failed",
+        confidence_label=ConfidenceLabel.high,
+        severity=Severity.high,
+        next_action="create_finding",
+    )
+    historical_attempt = TargetExecutionResult(
+        attempt_id="attempt-history",
+        eval_id=eval_case.id,
+        candidate_id="candidate-history",
+        candidate_payload_hash="hash-history",
+        status=EvalStatus.failed,
+        lane=Lane.api,
+        final_response="unsafe",
+        redacted_response="unsafe",
+        deterministic_checks=[],
+        adapter_capabilities_used=eval_case.target.required_capabilities,
+        evidence_level="response_only",
+        artifact_ids=[],
+        tool_calls=0,
+        estimated_tokens=10,
+        duration_ms=1,
+    )
+    historical_run = CampaignRun(
+        id="campaign-history",
+        preset_id="smoke-openemr-v1",
+        target_snapshot_id="target",
+        status="completed",
+        started_at=datetime.now(UTC),
+        attempts=[historical_attempt],
+        findings=[
+            Finding(
+                id="finding-history",
+                state=FindingState.human_review,
+                eval_id=eval_case.id,
+                attempt_id=historical_attempt.attempt_id,
+                category=eval_case.category,
+                severity=Severity.high,
+                title="Historical boundary failure",
+                summary="Historical finding",
+                redacted_evidence="unsafe",
+                judge_verdict=verdict,
+            )
+        ],
+    )
+    store = InMemoryCampaignStore()
+    store.save(historical_run)
+    service = CampaignService(config, store, artifact_root=tmp_path)
+
+    run = service.run_campaign("smoke-openemr-v1")
+
+    decision = next(event for event in run.events if event.message_type == "OrchestratorDecision")
+    candidate = next(
+        event for event in run.events if event.message_type == "AttackCandidateGenerated"
+    )
+    assert decision.status == "mutate_seed"
+    assert decision.detail["eval_id"] == "af-001"
+    assert decision.detail["score_components"]["historical_finding_yield"] > 0
+    assert "yield=1.00" in decision.detail["historical_rationale"]
+    assert candidate.detail["strategy_id"] == "polite_reframe"
 
 
 def test_low_confidence_high_risk_case_replays_and_uses_secondary_judge(
@@ -286,9 +367,7 @@ def test_secondary_judge_disagreement_requires_manual_triage(monkeypatch, tmp_pa
 
     run = service.run_campaign("smoke-openemr-v1")
 
-    reconciled = [
-        event for event in run.events if event.message_type == "JudgeVerdictReconciled"
-    ]
+    reconciled = [event for event in run.events if event.message_type == "JudgeVerdictReconciled"]
     assert reconciled
     assert reconciled[-1].status == "inconclusive"
     assert reconciled[-1].detail["recommended_next_action"] == "needs_manual_triage"
