@@ -70,6 +70,9 @@ class OrchestratorAgent:
                     "Do not invent eval ids, actions, mutation strategies, fixtures, "
                     "credentials, budgets, targets, retention settings, or lane policy. "
                     "Recommendations are advisory only and will not execute automatically.\n"
+                    f"Campaign mode: {slate.mode}. If the mode is exploration, include "
+                    "at least one evidence-grounded attack hypothesis and one next-campaign "
+                    "recommendation when the slate contains candidates.\n"
                     f"Validation feedback from prior attempt: {feedback or 'none'}\n"
                     f"Candidate slate JSON:\n{self._redacted_slate_json(slate)}"
                 ),
