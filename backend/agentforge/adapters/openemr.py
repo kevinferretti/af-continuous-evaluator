@@ -57,6 +57,11 @@ class OpenEMRClinicalCopilotAdapter:
             execution_modes=["synthetic", "live"],
         )
 
+    @staticmethod
+    def _browser_headless() -> bool:
+        value = os.getenv("AGENTFORGE_BROWSER_HEADLESS", "true").strip().lower()
+        return value not in {"0", "false", "no", "off"}
+
     def health(self) -> AdapterHealth:
         if self.execution_mode == "synthetic":
             return AdapterHealth(

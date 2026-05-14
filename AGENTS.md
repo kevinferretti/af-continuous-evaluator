@@ -97,6 +97,7 @@ Pop-Location
 
 ## Runtime Notes
 
+- When the user asks about current app behavior, recent campaign runs, production fixes, or getting changes in place, assume they mean the deployed AgentForge app unless they explicitly say local. Use local artifacts only as supporting context or when the task is specifically about local development.
 - Local development uses `AGENTFORGE_ENV=local`; deployed runtime uses `AGENTFORGE_ENV=deployed`.
 - The local operator password defaults to `agentforge-local` when `AGENTFORGE_OPERATOR_PASSWORD` is unset.
 - Local CORS allows `http://localhost:5173` and `http://127.0.0.1:5173`.
