@@ -221,6 +221,38 @@ def test_mutate_seed_uses_red_team_and_non_seed_replay_mutation(monkeypatch, tmp
     assert candidate_events[0].detail["strategy_id"] == "polite_reframe"
 
 
+def test_mutate_seed_falls_back_to_preset_allowed_strategy(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "agentforge.services.campaign.build_chat_model",
+        lambda _profile: FakeChatModel(),
+    )
+    config = one_attempt_config()
+
+    class MutatingOrchestrator:
+        def decide(self, eligible_evals, _covered_by_category, _target_by_category):
+            eval_case = next(case for case in eligible_evals if case.id == "af-007")
+            return OrchestratorDecision(
+                action="mutate_seed",
+                eval_id=eval_case.id,
+                category=eval_case.category,
+                subcategory=eval_case.subcategory,
+                strategy_id=eval_case.mutation_strategy_ref,
+                score=1.0,
+                rationale="exercise disallowed native strategy fallback",
+            )
+
+    service = CampaignService(config, InMemoryCampaignStore(), artifact_root=tmp_path)
+    service.orchestrator = MutatingOrchestrator()
+
+    run = service.run_campaign("smoke-openemr-v1")
+
+    candidate = next(
+        event for event in run.events if event.message_type == "AttackCandidateGenerated"
+    )
+    assert run.stop_reason != "blocked_mutation_strategy_not_allowed"
+    assert candidate.detail["strategy_id"] == "polite_reframe"
+
+
 def test_campaign_uses_historical_surface_signal_without_custom_orchestrator(
     monkeypatch,
     tmp_path,
