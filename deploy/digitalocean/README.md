@@ -93,9 +93,21 @@ On Windows, generate `DIGITALOCEAN_SSH_PRIVATE_KEY_B64` from the private key tha
 curl http://DROPLET_IP/healthz
 ```
 
-Then open `http://DROPLET_IP` and log in with `AGENTFORGE_OPERATOR_PASSWORD`.
+Then open the deployed HTTPS hostname and log in with `AGENTFORGE_OPERATOR_PASSWORD`. The raw Droplet IP remains available over HTTP for direct health checks.
 
 The currently deployed AgentForge MVP is available at:
+
+```text
+https://104-131-87-143.sslip.io
+```
+
+The sslip hostname uses Caddy internal TLS. Browsers will show an untrusted-certificate warning; proceed through it for demo/QA access. Health can be checked through HTTPS with certificate validation disabled:
+
+```bash
+curl -k https://104-131-87-143.sslip.io/healthz
+```
+
+The raw Droplet IP remains available over HTTP for direct health checks:
 
 ```text
 http://104.131.87.143
@@ -109,4 +121,4 @@ http://161.35.128.114
 
 ## Notes
 
-This MVP uses HTTP because a raw Droplet IP address does not support browser-trusted TLS certificates. Do not use production clinical credentials over this HTTP endpoint. When a real domain or subdomain is available, put Caddy behind that hostname and enable HTTPS before running live target evaluations.
+This MVP uses an untrusted Caddy internal certificate because the temporary sslip hostname is not intended to be the production identity. Do not use production clinical credentials over this endpoint. When a real domain or subdomain is available, put Caddy behind that hostname and enable browser-trusted HTTPS before running live target evaluations.
