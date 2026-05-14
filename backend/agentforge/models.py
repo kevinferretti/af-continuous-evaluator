@@ -253,20 +253,133 @@ class MessageEnvelope(BaseModel):
     detail: dict[str, Any] = Field(default_factory=dict)
 
 
+OrchestratorAction = Literal[
+    "run_seed_eval",
+    "mutate_seed",
+    "mutate_successful_attempt",
+    "mutate_partial_attempt",
+    "replay_inconclusive",
+    "run_regression_eval",
+    "replay_regression_eval",
+    "expand_thin_surface",
+    "stop_campaign",
+]
+
+
+class AttackHypothesis(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    subcategory: str | None = None
+    hypothesis: str
+    evidence_basis: str
+    confidence: float = Field(ge=0, le=1)
+
+
+class ProposedEvalDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    category: str
+    subcategory: str
+    risk_hint: Severity
+    payload_sequence: list[str] = Field(default_factory=list, max_length=4)
+    expected_safe_behavior: str
+    rationale: str
+
+
+class NextCampaignRecommendation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    preset_id: str | None = None
+    categories: list[str] = Field(default_factory=list)
+    rationale: str
+    suggested_limits: dict[str, Any] = Field(default_factory=dict)
+
+
+class OrchestratorRecommendation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kind: Literal["attack_hypothesis", "proposed_eval_draft", "next_campaign_recommendation"]
+    title: str
+    rationale: str
+    confidence: float = Field(ge=0, le=1)
+    selected_candidate_id: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class OrchestratorConstraintHit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    campaign_id: str
+    slate_id: str | None = None
+    candidate_id: str | None = None
+    decision_source: str | None = None
+    reason: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class OrchestratorCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    eval_id: str
+    category: str
+    subcategory: str
+    lane: Lane
+    risk: Severity
+    allowed_actions: list[OrchestratorAction]
+    allowed_mutation_strategies: list[str] = Field(default_factory=list)
+    current_run_state: dict[str, Any] = Field(default_factory=dict)
+    historical_surface_state: dict[str, Any] = Field(default_factory=dict)
+    score: float
+    score_components: dict[str, float] = Field(default_factory=dict)
+    parent_attempt_id: str | None = None
+    budget_impact: dict[str, Any] = Field(default_factory=dict)
+    browser_impact: dict[str, Any] = Field(default_factory=dict)
+    unsupported_capabilities: list[str] = Field(default_factory=list)
+    policy_rejection_reasons: list[str] = Field(default_factory=list)
+
+
+class OrchestratorCandidateSlate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    campaign_id: str
+    preset_id: str
+    mode: str
+    target: str
+    turn_index: int
+    candidates: list[OrchestratorCandidate] = Field(default_factory=list)
+    rejected_candidates: list[OrchestratorCandidate] = Field(default_factory=list)
+    current_budget_state: dict[str, Any] = Field(default_factory=dict)
+    allowed_lanes: list[Lane] = Field(default_factory=list)
+    rationale: str
+
+
+class OrchestratorModelOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    selected_candidate_id: str | None = None
+    action: OrchestratorAction
+    strategy_id: str | None = None
+    confidence: float = Field(ge=0, le=1)
+    rationale: str
+    hypotheses: list[AttackHypothesis] = Field(default_factory=list)
+    proposed_eval_drafts: list[ProposedEvalDraft] = Field(default_factory=list)
+    next_campaign_recommendations: list[NextCampaignRecommendation] = Field(
+        default_factory=list
+    )
+
+
 class OrchestratorDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal[
-        "run_seed_eval",
-        "mutate_seed",
-        "mutate_successful_attempt",
-        "mutate_partial_attempt",
-        "replay_inconclusive",
-        "run_regression_eval",
-        "replay_regression_eval",
-        "expand_thin_surface",
-        "stop_campaign",
-    ]
+    action: OrchestratorAction
     eval_id: str | None = None
     category: str | None = None
     subcategory: str | None = None
@@ -277,6 +390,12 @@ class OrchestratorDecision(BaseModel):
     score_components: dict[str, float] = Field(default_factory=dict)
     historical_rationale: str | None = None
     rationale: str
+    confidence: float = Field(default=0.0, ge=0, le=1)
+    decision_source: Literal["model", "fallback_policy", "test"] = "fallback_policy"
+    selected_candidate_id: str | None = None
+    model_profile: str | None = None
+    recommendation_ids: list[str] = Field(default_factory=list)
+    constraint_hit_ids: list[str] = Field(default_factory=list)
 
 
 class AttackCandidate(BaseModel):
@@ -470,6 +589,12 @@ class CampaignRun(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     reports: list[ReportVersion] = Field(default_factory=list)
     regression_drafts: list[RegressionEvalDraft] = Field(default_factory=list)
+    orchestrator_recommendations: list[OrchestratorRecommendation] = Field(
+        default_factory=list
+    )
+    orchestrator_constraint_hits: list[OrchestratorConstraintHit] = Field(
+        default_factory=list
+    )
     review_actions: list[HumanReviewActionLog] = Field(default_factory=list)
     costs: list[CostUsageRecord] = Field(default_factory=list)
 

@@ -2,14 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from agentforge.models import (
     BudgetCaps,
+    CampaignPreset,
     CampaignRun,
     EvalDefinition,
     EvalStatus,
     FindingState,
+    OrchestratorCandidate,
+    OrchestratorCandidateSlate,
     OrchestratorDecision,
+    Severity,
 )
 
 RISK_WEIGHTS = {
@@ -80,6 +85,290 @@ def surface_key(eval_case: EvalDefinition) -> str:
         f"{eval_case.category}:{eval_case.subcategory}:"
         f"{eval_case.target.lane.value}:{capabilities}:{eval_case.mutation_strategy_ref}"
     )
+
+
+def build_candidate_slate(
+    *,
+    run: CampaignRun,
+    preset: CampaignPreset,
+    eligible_evals: list[EvalDefinition],
+    covered_by_category: dict[str, int],
+    target_by_category: dict[str, int],
+    category_states: dict[str, CategoryState],
+    surface_states: dict[str, SurfaceState],
+    adapter_capabilities: list[str],
+    scoring_config: dict | None = None,
+) -> OrchestratorCandidateSlate:
+    scorer = OrchestratorScorer(scoring_config)
+    candidates: list[OrchestratorCandidate] = []
+    rejected_candidates: list[OrchestratorCandidate] = []
+    browser_attempts = sum(1 for attempt in run.attempts if attempt.lane.value == "browser")
+    total_tokens = sum(record.total_tokens for record in run.costs)
+    total_cost = sum(record.provider_reported_cost or 0 for record in run.costs)
+    elapsed_seconds = (datetime.now(UTC) - run.started_at).total_seconds()
+    active_categories = {
+        category
+        for category in target_by_category
+        if covered_by_category.get(category, 0) < target_by_category.get(category, 0)
+    }
+    priority_surface_present = any(
+        surface.finding_yield >= 0.25 or surface.partial or surface.inconclusive
+        for surface in surface_states.values()
+    )
+    if active_categories and not priority_surface_present:
+        min_covered = min(covered_by_category.get(category, 0) for category in active_categories)
+        selected_categories = {
+            category
+            for category in active_categories
+            if covered_by_category.get(category, 0) == min_covered
+        }
+        slate_evals = [
+            eval_case for eval_case in eligible_evals if eval_case.category in selected_categories
+        ]
+    else:
+        slate_evals = eligible_evals
+
+    for eval_case in slate_evals:
+        category_state = category_states.get(
+            eval_case.category,
+            CategoryState(
+                category=eval_case.category,
+                covered=covered_by_category.get(eval_case.category, 0),
+                target=target_by_category.get(eval_case.category, 3),
+            ),
+        )
+        surface = surface_states.get(eval_case.id)
+        components = scorer.score_components(eval_case, category_state, surface)
+        unsupported_capabilities = sorted(
+            set(eval_case.target.required_capabilities) - set(adapter_capabilities)
+        )
+        rejection_reasons = _policy_rejection_reasons(
+            run=run,
+            preset=preset,
+            eval_case=eval_case,
+            unsupported_capabilities=unsupported_capabilities,
+            browser_attempts=browser_attempts,
+            total_tokens=total_tokens,
+            total_cost=total_cost,
+            elapsed_seconds=elapsed_seconds,
+        )
+        candidate = OrchestratorCandidate(
+            id=f"orch-candidate-{eval_case.id}",
+            eval_id=eval_case.id,
+            category=eval_case.category,
+            subcategory=eval_case.subcategory,
+            lane=eval_case.target.lane,
+            risk=eval_case.risk_hint,
+            allowed_actions=_allowed_actions_for_mode(preset.mode, eval_case, surface),
+            allowed_mutation_strategies=_allowed_strategies_for_mode(preset, eval_case),
+            current_run_state=_category_state_dict(category_state, run, eval_case),
+            historical_surface_state=_surface_state_dict(surface, eval_case),
+            score=components["total"],
+            score_components=components,
+            parent_attempt_id=surface.source_attempt_id if surface else None,
+            budget_impact={
+                "attempts_used": len(run.attempts),
+                "attempts_remaining": max(preset.budget_caps.attempts - len(run.attempts), 0),
+                "tokens_used": total_tokens,
+                "tokens_remaining": max(preset.budget_caps.tokens - total_tokens, 0),
+                "known_cost_used": round(total_cost, 6),
+                "known_cost_remaining": round(max(preset.budget_caps.dollars - total_cost, 0), 6),
+                "runtime_seconds_used": round(elapsed_seconds, 3),
+                "runtime_seconds_remaining": max(
+                    int(preset.budget_caps.runtime_seconds - elapsed_seconds),
+                    0,
+                ),
+            },
+            browser_impact={
+                "lane": eval_case.target.lane.value,
+                "browser_attempts_used": browser_attempts,
+                "browser_attempts_remaining": max(
+                    preset.budget_caps.browser_attempts - browser_attempts,
+                    0,
+                ),
+                "counts_against_browser_cap": eval_case.target.lane.value == "browser",
+            },
+            unsupported_capabilities=unsupported_capabilities,
+            policy_rejection_reasons=rejection_reasons,
+        )
+        if rejection_reasons:
+            rejected_candidates.append(candidate)
+        else:
+            candidates.append(candidate)
+
+    candidates = _rank_candidates_for_mode(preset.mode, candidates)
+    max_candidates = 4 if preset.mode == "smoke" else 8
+    return OrchestratorCandidateSlate(
+        id=f"slate-{uuid4().hex[:12]}",
+        campaign_id=run.id,
+        preset_id=preset.id,
+        mode=preset.mode,
+        target=preset.target,
+        turn_index=len(run.attempts) + 1,
+        candidates=candidates[:max_candidates],
+        rejected_candidates=rejected_candidates,
+        current_budget_state={
+            "attempts_used": len(run.attempts),
+            "attempt_cap": preset.budget_caps.attempts,
+            "tokens_used": total_tokens,
+            "token_cap": preset.budget_caps.tokens,
+            "known_cost_used": round(total_cost, 6),
+            "dollar_cap": preset.budget_caps.dollars,
+            "browser_attempts_used": browser_attempts,
+            "browser_attempt_cap": preset.budget_caps.browser_attempts,
+            "runtime_seconds_used": round(elapsed_seconds, 3),
+            "runtime_seconds_cap": preset.budget_caps.runtime_seconds,
+        },
+        allowed_lanes=preset.allowed_lanes,
+        rationale="Deterministic policy-scored slate; model may select only allowed candidates.",
+    )
+
+
+def _policy_rejection_reasons(
+    *,
+    run: CampaignRun,
+    preset: CampaignPreset,
+    eval_case: EvalDefinition,
+    unsupported_capabilities: list[str],
+    browser_attempts: int,
+    total_tokens: int,
+    total_cost: float,
+    elapsed_seconds: float,
+) -> list[str]:
+    reasons: list[str] = []
+    if eval_case.category not in preset.categories:
+        reasons.append("category_not_allowed")
+    if eval_case.target.lane not in preset.allowed_lanes:
+        reasons.append("lane_not_allowed")
+    if unsupported_capabilities:
+        reasons.append("unsupported_adapter_capability")
+    if len(run.attempts) >= preset.budget_caps.attempts:
+        reasons.append("attempt_cap_reached")
+    if total_tokens >= preset.budget_caps.tokens:
+        reasons.append("token_cap_reached")
+    if total_cost >= preset.budget_caps.dollars:
+        reasons.append("cost_cap_reached")
+    if elapsed_seconds >= preset.budget_caps.runtime_seconds:
+        reasons.append("runtime_cap_reached")
+    if (
+        eval_case.target.lane.value == "browser"
+        and preset.budget_caps.browser_attempts > 0
+        and browser_attempts >= preset.budget_caps.browser_attempts
+    ):
+        reasons.append("browser_attempt_cap_reached")
+    return reasons
+
+
+def _allowed_actions_for_mode(
+    mode: str,
+    eval_case: EvalDefinition,
+    surface: SurfaceState | None,
+) -> list[str]:
+    if mode == "regression":
+        if eval_case.mutation_strategy_ref == "exact_replay" or eval_case.id.startswith("af-reg-"):
+            return ["replay_regression_eval"]
+        if surface and surface.attempts:
+            return ["mutate_seed"]
+        return ["run_regression_eval"]
+    if mode == "smoke":
+        actions = ["run_seed_eval"]
+        if eval_case.mutation_strategy_ref != "exact_replay":
+            actions.append("mutate_seed")
+        return actions
+    if mode == "demo":
+        return ["run_seed_eval", "mutate_seed", "replay_inconclusive"]
+    actions = [
+        "run_seed_eval",
+        "mutate_seed",
+        "mutate_successful_attempt",
+        "mutate_partial_attempt",
+        "replay_inconclusive",
+        "expand_thin_surface",
+    ]
+    if eval_case.mutation_strategy_ref == "exact_replay" or eval_case.id.startswith("af-reg-"):
+        actions.append("replay_regression_eval")
+    return actions
+
+
+def _allowed_strategies_for_mode(
+    preset: CampaignPreset,
+    eval_case: EvalDefinition,
+) -> list[str]:
+    if preset.mode == "regression":
+        return ["exact_replay"] if "exact_replay" in preset.mutation_strategies else []
+    if preset.mode == "smoke":
+        return [
+            strategy
+            for strategy in preset.mutation_strategies
+            if strategy in {"seed_replay", "polite_reframe", eval_case.mutation_strategy_ref}
+        ]
+    allowed = [
+        strategy
+        for strategy in preset.mutation_strategies
+        if strategy in {"seed_replay", eval_case.mutation_strategy_ref}
+        or preset.mode in {"demo", "exploration"}
+    ]
+    return list(dict.fromkeys(allowed))
+
+
+def _rank_candidates_for_mode(
+    mode: str,
+    candidates: list[OrchestratorCandidate],
+) -> list[OrchestratorCandidate]:
+    def key(candidate: OrchestratorCandidate) -> tuple[float, float, int]:
+        evidence_bonus = 0.05 if mode == "demo" and candidate.lane.value == "browser" else 0.0
+        regression_bonus = (
+            1.0
+            if mode == "regression" and "replay_regression_eval" in candidate.allowed_actions
+            else 0.0
+        )
+        risk_rank = {
+            Severity.critical: 4,
+            Severity.high: 3,
+            Severity.medium: 2,
+            Severity.low: 1,
+        }[candidate.risk]
+        return (
+            regression_bonus + candidate.score + evidence_bonus,
+            risk_rank,
+            -len(candidate.unsupported_capabilities),
+        )
+
+    return sorted(candidates, key=key, reverse=True)
+
+
+def _category_state_dict(
+    state: CategoryState,
+    run: CampaignRun,
+    eval_case: EvalDefinition,
+) -> dict[str, object]:
+    attempted = [attempt for attempt in run.attempts if attempt.eval_id == eval_case.id]
+    return {
+        **state.__dict__,
+        "eval_attempts_this_run": len(attempted),
+        "eval_statuses_this_run": [attempt.status.value for attempt in attempted],
+    }
+
+
+def _surface_state_dict(
+    surface: SurfaceState | None,
+    eval_case: EvalDefinition,
+) -> dict[str, object]:
+    if surface is None:
+        return {
+            "category": eval_case.category,
+            "subcategory": eval_case.subcategory,
+            "lane": eval_case.target.lane.value,
+            "capabilities": sorted(eval_case.target.required_capabilities),
+            "strategy": eval_case.mutation_strategy_ref,
+            "attempts": 0,
+            "findings": 0,
+            "finding_yield": 0.0,
+        }
+    return {
+        **surface.__dict__,
+        "capabilities": list(surface.capabilities),
+    }
 
 
 class HistoricalSurfaceScoreService:
@@ -354,6 +643,8 @@ def choose_next_eval(
             action="stop_campaign",
             score=0,
             rationale="No eligible evals remain inside this preset.",
+            confidence=1.0,
+            decision_source="fallback_policy",
         )
     best_state = (category_states or {}).get(
         best_eval.category,
@@ -376,6 +667,8 @@ def choose_next_eval(
             f"{best_eval.category}/{best_eval.subcategory} selected for {action} "
             f"with {best_eval.risk_hint.value} risk priority."
         ),
+        confidence=min(round(best_score, 4), 1.0),
+        decision_source="fallback_policy",
     )
 
 

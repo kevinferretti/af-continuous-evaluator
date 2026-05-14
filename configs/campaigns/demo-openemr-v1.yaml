@@ -12,7 +12,7 @@ allowed_lanes:
   - api
   - browser
 model_profiles:
-  orchestrator: policy-orchestrator-v1
+  orchestrator: openai-router-gpt5-nano-v1
   red_team: openai-redteam-gpt5-mini-v1
   documentation: openai-docs-gpt5-mini-v1
 judge_profile: openai-primary-judge-gpt5-v1

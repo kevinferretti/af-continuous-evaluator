@@ -80,6 +80,10 @@ def test_prompt_templates_and_scoring_are_versioned_config() -> None:
     assert config.orchestrator_scoring["weights"]["coverage_gap"] == 0.34
     assert config.snapshot_hashes["orchestrator_scoring"]
     assert config.mutation_strategy_models["polite_reframe"].id == "polite_reframe"
+    assert {
+        preset.model_profiles["orchestrator"] for preset in config.presets
+    } == {"openai-router-gpt5-nano-v1"}
+    assert config.model_profiles["profiles"]["openai-router-gpt5-nano-v1"]["provider"] == "openai"
 
 
 def test_eval_references_require_existing_judge_rubrics() -> None:

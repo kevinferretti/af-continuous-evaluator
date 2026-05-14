@@ -91,6 +91,8 @@ export interface CampaignEvent {
 export interface Attempt {
   attempt_id: string;
   eval_id: string;
+  candidate_id?: string | null;
+  candidate_payload_hash?: string | null;
   status: EvalStatus;
   lane: Lane;
   redacted_response: string;
@@ -211,6 +213,28 @@ export interface CostUsageRecord {
   judge_escalation_count: number;
 }
 
+export interface OrchestratorRecommendation {
+  id: string;
+  kind: "attack_hypothesis" | "proposed_eval_draft" | "next_campaign_recommendation";
+  title: string;
+  rationale: string;
+  confidence: number;
+  selected_candidate_id?: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface OrchestratorConstraintHit {
+  id: string;
+  campaign_id: string;
+  slate_id?: string | null;
+  candidate_id?: string | null;
+  decision_source?: string | null;
+  reason: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
 export interface CampaignRun {
   id: string;
   preset_id: string;
@@ -228,6 +252,8 @@ export interface CampaignRun {
   findings: Finding[];
   reports: ReportVersion[];
   regression_drafts: RegressionDraft[];
+  orchestrator_recommendations: OrchestratorRecommendation[];
+  orchestrator_constraint_hits: OrchestratorConstraintHit[];
   review_actions: HumanReviewActionLog[];
   costs: CostUsageRecord[];
 }

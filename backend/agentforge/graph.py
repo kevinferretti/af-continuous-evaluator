@@ -133,11 +133,13 @@ def build_campaign_graph():
             state["eligible_for_turn"],
             state["covered_by_category"],
             state["target_by_category"],
+            role_models=state["role_models"],
         )
         if decision.action == "stop_campaign" or decision.eval_id is None:
             run = state["run"]
-            run.status = "stopped"
-            run.stop_reason = "orchestrator_stop"
+            if run.status != "blocked":
+                run.status = "stopped"
+                run.stop_reason = "orchestrator_stop"
             return {**state, "decision": decision, "next_action": "finalize"}
         eval_case = next(case for case in state["eligible"] if case.id == decision.eval_id)
         return {
