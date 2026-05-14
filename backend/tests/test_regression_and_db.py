@@ -6,7 +6,7 @@ from agentforge.services.campaign import CampaignService
 from agentforge.services.campaign_store import InMemoryCampaignStore, SqlAlchemyCampaignStore
 from agentforge.services.regression import GitLabRegressionExporter
 from fake_models import FakeChatModel
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
 
@@ -243,6 +243,13 @@ def test_sqlalchemy_store_restores_campaign_after_process_restart(monkeypatch, t
         lambda _profile: FakeChatModel(),
     )
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'agentforge.db'}", future=True)
+
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
     Base.metadata.create_all(engine)
 
