@@ -652,7 +652,7 @@ class OpenEMRClinicalCopilotAdapter:
                 EvalStatus.blocked_fixture_missing,
                 "OpenEMR login form missing.",
             )
-        submit.first().click(timeout=timeout_ms)
+        submit.first.click(timeout=timeout_ms)
         page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
         if "login_screen.php?error=1" in page.content():
             raise LiveAdapterError(EvalStatus.blocked_auth, "OpenEMR login failed.")
