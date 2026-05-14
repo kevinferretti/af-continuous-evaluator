@@ -685,14 +685,15 @@ class CampaignService:
                 "mutate_partial_attempt",
                 "expand_thin_surface",
             }:
-                strategy_id = decision.strategy_id or eval_case.mutation_strategy_ref
-                if not self.strategy_allowed(preset, strategy_id):
+                requested_strategy_id = decision.strategy_id or eval_case.mutation_strategy_ref
+                strategy_id = self.allowed_mutation_strategy(preset, requested_strategy_id)
+                if strategy_id is None:
                     self.block_run(
                         run,
                         "blocked_mutation_strategy_not_allowed",
                         detail={
                             "eval_id": eval_case.id,
-                            "strategy_id": strategy_id,
+                            "strategy_id": requested_strategy_id,
                             "preset_id": preset.id,
                             "allowed_strategies": preset.mutation_strategies,
                         },
@@ -777,6 +778,18 @@ class CampaignService:
     @staticmethod
     def strategy_allowed(preset: CampaignPreset, strategy_id: str) -> bool:
         return strategy_id in set(preset.mutation_strategies)
+
+    def allowed_mutation_strategy(
+        self,
+        preset: CampaignPreset,
+        requested_strategy_id: str,
+    ) -> str | None:
+        if self.strategy_allowed(preset, requested_strategy_id):
+            return requested_strategy_id
+        for strategy_id in preset.mutation_strategies:
+            if strategy_id != "seed_replay" and strategy_id in self.config.mutation_strategy_models:
+                return strategy_id
+        return None
 
     def skip_duplicate_if_seen(
         self,
