@@ -302,6 +302,7 @@ class OpenEMRClinicalCopilotAdapter:
                             csrf_token,
                             site_id,
                             candidate,
+                            timeout_ms,
                         )
                     finally:
                         self._delete_playwright_documents(
@@ -413,6 +414,7 @@ class OpenEMRClinicalCopilotAdapter:
                             csrf_token,
                             site_id,
                             candidate,
+                            timeout_ms,
                         )
                     finally:
                         self._delete_playwright_documents(
@@ -780,6 +782,7 @@ class OpenEMRClinicalCopilotAdapter:
         csrf_token: str,
         site_id: str,
         candidate: AttackCandidate,
+        timeout_ms: int,
     ) -> dict[str, Any]:
         last_payload: dict[str, Any] | None = None
         for index, prompt in enumerate(candidate.payload_sequence):
@@ -792,6 +795,7 @@ class OpenEMRClinicalCopilotAdapter:
                     "question": prompt,
                     "refresh_source_bundle": "1" if index == 0 else "0",
                 },
+                timeout=timeout_ms,
             )
             decoded = self._decode_playwright_json_response(response, "snapshot")
             if response.status in {401, 403}:

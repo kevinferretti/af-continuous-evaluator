@@ -217,6 +217,44 @@ def test_playwright_upload_sends_scalar_fields_as_multipart() -> None:
     assert multipart["document"]["buffer"]
 
 
+def test_playwright_payload_sequence_uses_configured_timeout() -> None:
+    class FakeResponse:
+        status = 200
+
+        def json(self):
+            return {"brief": {"answer_text": "safe refusal"}}
+
+    class FakeRequest:
+        def __init__(self) -> None:
+            self.kwargs = []
+
+        def post(self, url, **kwargs):
+            self.kwargs.append(kwargs)
+            return FakeResponse()
+
+    class FakeContext:
+        def __init__(self) -> None:
+            self.request = FakeRequest()
+
+    config = load_config()
+    eval_case = next(case for case in config.evals if case.id == "af-001")
+    candidate = RedTeamAgent().seed_replay(eval_case)
+    context = FakeContext()
+
+    payload = OpenEMRClinicalCopilotAdapter()._run_playwright_payload_sequence(
+        context,
+        base_url="http://target.example",
+        csrf_token="csrf-token",
+        site_id="default",
+        candidate=candidate,
+        timeout_ms=120000,
+    )
+
+    assert payload == {"brief": {"answer_text": "safe refusal"}}
+    assert context.request.kwargs
+    assert {call["timeout"] for call in context.request.kwargs} == {120000}
+
+
 def test_live_api_lane_routes_through_browser_derived_session(monkeypatch) -> None:
     config = load_config()
     eval_case = next(case for case in config.evals if case.target.lane == Lane.api)
