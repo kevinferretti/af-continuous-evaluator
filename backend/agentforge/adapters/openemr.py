@@ -709,11 +709,9 @@ class OpenEMRClinicalCopilotAdapter:
         response = context.request.post(
             f"{base_url}/interface/modules/custom_modules/"
             f"oe-module-clinical-copilot/public/document_ingestion.php?site={site_id}",
-            form={
+            multipart={
                 "csrf_token_form": csrf_token,
                 "doc_type": self._document_type_for_fixture(fixture_path),
-            },
-            multipart={
                 "document": {
                     "name": fixture_path.name,
                     "mimeType": "text/plain",
