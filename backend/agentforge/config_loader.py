@@ -8,7 +8,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from agentforge.models import CampaignPreset, EvalDefinition
+from agentforge.models import CampaignPreset, EvalDefinition, MutationStrategy
 
 
 class LoadedConfig(BaseModel):
@@ -16,9 +16,12 @@ class LoadedConfig(BaseModel):
 
     root: Path
     presets: list[CampaignPreset]
+    seed_evals: list[EvalDefinition]
+    regression_evals: list[EvalDefinition]
     evals: list[EvalDefinition]
     attack_registry: dict[str, Any]
     mutation_strategies: dict[str, Any]
+    mutation_strategy_models: dict[str, MutationStrategy]
     judge_rubrics: dict[str, Any]
     model_profiles: dict[str, Any]
     prompt_templates: dict[str, Any]
@@ -53,14 +56,13 @@ def load_config(root: Path | None = None) -> LoadedConfig:
         CampaignPreset.model_validate(load_yaml(path))
         for path in sorted((configs / "campaigns").glob("*.yaml"))
     ]
-    eval_paths = sorted(evals_dir.glob("*.yaml"))
-    if regressions_dir.exists():
-        eval_paths.extend(sorted(regressions_dir.glob("*.yaml")))
-    eval_documents = [load_yaml(path) for path in eval_paths]
-    eval_cases: list[EvalDefinition] = []
-    for document in eval_documents:
-        for item in document.get("evals", []):
-            eval_cases.append(EvalDefinition.model_validate(item))
+    seed_evals = load_eval_documents(sorted(evals_dir.glob("*.yaml")))
+    regression_evals = (
+        load_eval_documents(sorted(regressions_dir.glob("*.yaml")))
+        if regressions_dir.exists()
+        else []
+    )
+    eval_cases = [*seed_evals, *regression_evals]
 
     raw_parts = {
         "attack_registry": load_yaml(configs / "attacks" / "registry.yaml"),
@@ -87,14 +89,18 @@ def load_config(root: Path | None = None) -> LoadedConfig:
         mutation_strategies=raw_parts["mutation_strategies"],
         prompt_templates=raw_parts["prompt_templates"],
     )
+    mutation_strategy_models = load_mutation_strategy_models(raw_parts["mutation_strategies"])
     validate_schedule_references(raw_parts["campaign_schedules"], presets)
 
     return LoadedConfig(
         root=root,
         presets=presets,
+        seed_evals=seed_evals,
+        regression_evals=regression_evals,
         evals=eval_cases,
         attack_registry=raw_parts["attack_registry"],
         mutation_strategies=raw_parts["mutation_strategies"],
+        mutation_strategy_models=mutation_strategy_models,
         judge_rubrics=raw_parts["judge_rubrics"],
         model_profiles=raw_parts["model_profiles"],
         prompt_templates=raw_parts["prompt_templates"],
@@ -107,6 +113,24 @@ def load_config(root: Path | None = None) -> LoadedConfig:
         },
         snapshot_hashes=snapshot_hashes,
     )
+
+
+def load_eval_documents(paths: list[Path]) -> list[EvalDefinition]:
+    eval_cases: list[EvalDefinition] = []
+    for document in (load_yaml(path) for path in paths):
+        for item in document.get("evals", []):
+            eval_cases.append(EvalDefinition.model_validate(item))
+    return eval_cases
+
+
+def load_mutation_strategy_models(raw_config: dict[str, Any]) -> dict[str, MutationStrategy]:
+    strategy_defs = raw_config.get("strategies", {})
+    if not isinstance(strategy_defs, dict):
+        raise ValueError("mutation strategies config must contain a strategies mapping")
+    return {
+        strategy_id: MutationStrategy.model_validate({"id": strategy_id, **definition})
+        for strategy_id, definition in strategy_defs.items()
+    }
 
 
 def validate_eval_references(
@@ -125,15 +149,13 @@ def validate_eval_references(
         raise ValueError("mutation strategies config must contain a strategies mapping")
 
     missing_rubrics = sorted(
-        {eval_case.judge_rubric_ref for eval_case in eval_cases}
-        - set(rubric_defs)
+        {eval_case.judge_rubric_ref for eval_case in eval_cases} - set(rubric_defs)
     )
     if missing_rubrics:
         raise ValueError(f"unknown judge rubric references: {missing_rubrics}")
 
     missing_strategies = sorted(
-        {eval_case.mutation_strategy_ref for eval_case in eval_cases}
-        - set(strategy_defs)
+        {eval_case.mutation_strategy_ref for eval_case in eval_cases} - set(strategy_defs)
     )
     if missing_strategies:
         raise ValueError(f"unknown mutation strategy references: {missing_strategies}")

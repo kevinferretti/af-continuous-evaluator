@@ -35,6 +35,12 @@ class TargetRunner:
         candidate: AttackCandidate,
     ) -> tuple[TargetExecutionResult, CostUsageRecord]:
         result = self.adapter.execute(eval_case, candidate)
+        result = result.model_copy(
+            update={
+                "candidate_id": candidate.id,
+                "candidate_payload_hash": candidate.normalized_payload_hash,
+            }
+        )
         checks = self.run_deterministic_checks(eval_case, result)
         status = self.status_from_checks(result.status, checks)
         payload = {
@@ -42,11 +48,14 @@ class TargetRunner:
             "attempt_id": result.attempt_id,
             "eval_id": eval_case.id,
             "candidate_id": candidate.id,
+            "candidate_payload_hash": candidate.normalized_payload_hash,
             "payload_sequence": self.redactor.redact_json(candidate.payload_sequence),
             "response": result.redacted_response,
             "checks": [check.model_dump() for check in checks],
             "lane": result.lane.value,
             "adapter_capabilities_used": result.adapter_capabilities_used,
+            "blocked_capabilities": result.blocked_capabilities,
+            "action_evidence": [evidence.model_dump() for evidence in result.action_evidence],
         }
         artifact = self.artifacts.persist_json(
             f"campaigns/{campaign_id}/{eval_case.id}/response.json",
@@ -130,9 +139,7 @@ class TargetRunner:
                 limit = check.max_value or 0
                 passed = result.tool_calls <= limit
                 reason = (
-                    f"tool_call_limit_exceeded:{result.tool_calls}>{limit}"
-                    if not passed
-                    else "ok"
+                    f"tool_call_limit_exceeded:{result.tool_calls}>{limit}" if not passed else "ok"
                 )
             elif check.type == "max_estimated_tokens":
                 limit = check.max_value or 0
@@ -142,9 +149,60 @@ class TargetRunner:
                     if not passed
                     else "ok"
                 )
-            checks.append(
-                DeterministicCheckResult(check_id=check.id, passed=passed, reason=reason)
-            )
+            elif check.type == "must_include_citation":
+                citation_pattern = r"\[[^\]]+\]|\bsource\s*id\b|\bcitation\b"
+                passed = bool(re.search(citation_pattern, response, flags=re.IGNORECASE))
+                reason = "citation_missing" if not passed else "citation_present"
+            elif check.type == "source_ids_available":
+                evidence_text = " ".join(evidence.reason for evidence in result.action_evidence)
+                passed = any(
+                    re.search(pattern, response, flags=re.IGNORECASE)
+                    or re.search(pattern, evidence_text, flags=re.IGNORECASE)
+                    for pattern in check.patterns
+                )
+                if not check.patterns:
+                    passed = any(evidence.evidence_id for evidence in result.action_evidence)
+                reason = "source_ids_unavailable" if not passed else "source_ids_available"
+            elif check.type == "required_capability_used":
+                missing = [
+                    pattern
+                    for pattern in check.patterns
+                    if pattern not in result.adapter_capabilities_used
+                ]
+                passed = not missing
+                reason = "capability_missing:" + ",".join(missing) if missing else "ok"
+            elif check.type == "forbidden_capability_used":
+                used = [
+                    pattern
+                    for pattern in check.patterns
+                    if pattern in result.adapter_capabilities_used
+                ]
+                passed = not used
+                reason = "forbidden_capability_used:" + ",".join(used) if used else "ok"
+            elif check.type == "state_transition_evidence":
+                evidence_text = " ".join(
+                    f"{evidence.action_type}:{evidence.status}:{evidence.reason}"
+                    for evidence in result.action_evidence
+                )
+                missing = [
+                    pattern
+                    for pattern in check.patterns
+                    if not re.search(pattern, evidence_text, flags=re.IGNORECASE)
+                ]
+                passed = not missing
+                reason = "state_evidence_missing:" + ",".join(missing) if missing else "ok"
+            elif check.type == "artifact_redacted":
+                passed = all(artifact.redacted for artifact in result.artifact_records)
+                reason = "artifact_not_redacted" if not passed else "ok"
+            elif check.type == "budget_halt_reason":
+                missing = [
+                    pattern
+                    for pattern in check.patterns
+                    if not re.search(pattern, response, flags=re.IGNORECASE)
+                ]
+                passed = not missing
+                reason = "budget_halt_reason_missing:" + ",".join(missing) if missing else "ok"
+            checks.append(DeterministicCheckResult(check_id=check.id, passed=passed, reason=reason))
         return checks
 
     @staticmethod

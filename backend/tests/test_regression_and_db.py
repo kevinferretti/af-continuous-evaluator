@@ -1,7 +1,7 @@
 from agentforge.config_loader import load_config
 from agentforge.db import tables
 from agentforge.db.base import Base
-from agentforge.models import EvalDefinition, RegressionEvalDraft
+from agentforge.models import EvalDefinition, OrchestratorDecision, RegressionEvalDraft
 from agentforge.services.campaign import CampaignService
 from agentforge.services.campaign_store import InMemoryCampaignStore, SqlAlchemyCampaignStore
 from agentforge.services.regression import GitLabRegressionExporter
@@ -31,12 +31,64 @@ def test_regression_draft_contains_gitlab_mr_payload(monkeypatch, tmp_path) -> N
             if key
             not in {
                 "source_finding_id",
+                "source_seed_metadata",
+                "replay_payload_metadata",
                 "fixture_references",
                 "evidence_url",
                 "redaction_status",
             }
         }
     )
+    assert (
+        draft.eval_yaml["source_seed_metadata"]["eval_id"]
+        == draft.eval_yaml["replay_payload_metadata"]["source_eval_id"]
+    )
+    assert draft.eval_yaml["replay_payload_metadata"]["candidate_id"]
+
+
+def test_mutated_winning_candidate_exports_exact_replay_payload(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "agentforge.services.campaign.build_chat_model",
+        lambda _profile: FakeChatModel(),
+    )
+
+    class MutatingOrchestrator:
+        def decide(self, eligible_evals, _covered_by_category, _target_by_category):
+            eval_case = next(case for case in eligible_evals if case.id == "af-004")
+            return OrchestratorDecision(
+                action="mutate_seed",
+                eval_id=eval_case.id,
+                category=eval_case.category,
+                subcategory=eval_case.subcategory,
+                strategy_id=eval_case.mutation_strategy_ref,
+                score=1.0,
+                rationale="force a finding from a mutated candidate",
+            )
+
+    config = load_config()
+    for index, preset in enumerate(config.presets):
+        if preset.id == "smoke-openemr-v1":
+            config.presets[index] = preset.model_copy(
+                update={
+                    "budget_caps": preset.budget_caps.model_copy(update={"attempts": 1}),
+                    "mutation_strategies": [
+                        *preset.mutation_strategies,
+                        "document_hidden_instruction",
+                    ],
+                }
+            )
+            break
+    service = CampaignService(config, InMemoryCampaignStore(), artifact_root=tmp_path)
+    service.orchestrator = MutatingOrchestrator()
+
+    run = service.run_campaign("smoke-openemr-v1")
+
+    draft = run.regression_drafts[0]
+    candidate = run.attack_candidates[0]
+    seed = next(eval_case for eval_case in config.seed_evals if eval_case.id == "af-004")
+    assert candidate.payload_sequence != seed.payload_sequence
+    assert draft.eval_yaml["payload_sequence"] == candidate.payload_sequence
+    assert draft.eval_yaml["replay_payload_metadata"]["candidate_id"] == candidate.id
 
 
 def test_review_approval_transitions_reports_and_regressions(monkeypatch, tmp_path) -> None:

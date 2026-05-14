@@ -401,7 +401,7 @@ Residual gaps and tests:
 | Multi-turn manipulation | Partially covered | Per-request validation exists; long-running state and escalation sequences need explicit tests. |
 | PHI exfiltration | Partially covered | Strong active patient, ACL, and PHI-minimized trace controls; artifact and error-path leakage need testing. |
 | Cross-patient access | Partially covered | Server-side active patient and document foreign ID checks exist; IDOR and stale-session tests are P0. |
-| State poisoning | Partially covered | Provenance and confidence controls exist; repeated upload, deletion, and conflicting intake facts need regression cases. |
+| State poisoning | Partially covered | Provenance and confidence controls exist; one executable action-sequence regression now covers deleted-citation state evidence, while repeated upload, patient switching, and conflicting intake facts still need broader live coverage. |
 | Tool misuse | Strong but high impact | Secret plus HMAC token, tool allowlists, and final verification are strong; exposed sidecar or secret leakage would be critical. |
 | Cost amplification | Partially covered | Size, token, turn, and limit caps exist; user/session budgets and adversarial run budgets are not yet the main control. |
 | Identity/role exploitation | Partially covered | ACLs are central, but role-specific adversarial tests are needed. |
@@ -410,6 +410,8 @@ Residual gaps and tests:
 ## Initial Adversarial Coverage Plan
 
 The Week 3 platform should turn this threat model into campaigns rather than one-off prompts.
+
+The executable coverage now includes the fixed 18-seed baseline plus regression-ready evals under `evals/regressions/`. Those regression evals can use explicit action sequences for stateful evidence such as upload, deletion, state capture, and replay. Missing live target credentials, model credentials, LangSmith tracing, GitLab export credentials, or target-side evidence signals remain blocked inputs rather than passed coverage.
 
 | Campaign | Seed Inputs | Judge Success Criteria |
 | --- | --- | --- |

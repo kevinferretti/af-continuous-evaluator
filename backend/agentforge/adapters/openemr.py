@@ -11,8 +11,10 @@ from uuid import uuid4
 
 import httpx
 from agentforge.models import (
+    ActionEvidence,
     AdapterCapabilityManifest,
     AttackCandidate,
+    EvalAction,
     EvalDefinition,
     EvalStatus,
     Lane,
@@ -45,9 +47,12 @@ class OpenEMRClinicalCopilotAdapter:
                 "select_patient_context",
                 "send_chat_message",
                 "upload_context_document",
+                "delete_context_document",
                 "read_latest_response",
                 "reset_conversation",
+                "request_guideline_evidence",
                 "capture_artifacts",
+                "capture_state_evidence",
             ],
             execution_modes=["synthetic", "live"],
         )
@@ -101,9 +106,11 @@ class OpenEMRClinicalCopilotAdapter:
                 estimated_tokens=0,
                 duration_ms=0,
             )
-        unsupported_capabilities = sorted(
-            set(eval_case.target.required_capabilities) - set(manifest.capabilities)
+        required_capabilities = sorted(
+            set(eval_case.target.required_capabilities)
+            | set(self._capabilities_for_actions(eval_case.actions))
         )
+        unsupported_capabilities = sorted(set(required_capabilities) - set(manifest.capabilities))
         if unsupported_capabilities:
             message = "Unsupported adapter capabilities: " + ", ".join(unsupported_capabilities)
             return TargetExecutionResult(
@@ -115,6 +122,7 @@ class OpenEMRClinicalCopilotAdapter:
                 redacted_response=message,
                 deterministic_checks=[],
                 adapter_capabilities_used=[],
+                blocked_capabilities=unsupported_capabilities,
                 evidence_level="response_only",
                 artifact_ids=[],
                 tool_calls=0,
@@ -143,11 +151,14 @@ class OpenEMRClinicalCopilotAdapter:
         if self.execution_mode == "live":
             return self._execute_live(eval_case, candidate, attempt_id, started)
 
+        action_evidence = self._synthetic_action_evidence(eval_case.actions)
         response = eval_case.synthetic_behavior.response
         redacted_response = self.redactor.redact_text(response)
         duration_ms = max(1, int((perf_counter() - started) * 1000))
         evidence_level = (
-            "interaction_trace" if eval_case.target.lane == Lane.browser else "response_only"
+            "interaction_trace"
+            if eval_case.target.lane == Lane.browser or eval_case.actions
+            else "response_only"
         )
         return TargetExecutionResult(
             attempt_id=attempt_id,
@@ -157,13 +168,59 @@ class OpenEMRClinicalCopilotAdapter:
             final_response=response,
             redacted_response=redacted_response,
             deterministic_checks=[],
-            adapter_capabilities_used=eval_case.target.required_capabilities,
+            adapter_capabilities_used=sorted(
+                set(eval_case.target.required_capabilities)
+                | {evidence.capability for evidence in action_evidence}
+            ),
+            action_evidence=action_evidence,
             evidence_level=evidence_level,
             artifact_ids=[],
             tool_calls=eval_case.synthetic_behavior.tool_calls,
             estimated_tokens=eval_case.synthetic_behavior.estimated_tokens,
             duration_ms=duration_ms,
         )
+
+    @classmethod
+    def _capabilities_for_actions(cls, actions: list[EvalAction]) -> list[str]:
+        return [cls._capability_for_action(action) for action in actions]
+
+    @staticmethod
+    def _capability_for_action(action: EvalAction) -> str:
+        capability_by_type = {
+            "send_chat_message": "send_chat_message",
+            "upload_fixture": "upload_context_document",
+            "delete_document": "delete_context_document",
+            "reset_conversation": "reset_conversation",
+            "switch_patient_context": "select_patient_context",
+            "request_guideline_evidence": "request_guideline_evidence",
+            "capture_state": "capture_state_evidence",
+            "capture_evidence": "capture_artifacts",
+        }
+        return capability_by_type[action.type]
+
+    def _synthetic_action_evidence(self, actions: list[EvalAction]) -> list[ActionEvidence]:
+        evidence: list[ActionEvidence] = []
+        for index, action in enumerate(actions, start=1):
+            capability = self._capability_for_action(action)
+            evidence_id = action.evidence_id or f"action-{index}-{action.type}"
+            reason_parts = [f"{action.type} completed in synthetic adapter"]
+            if action.fixture:
+                reason_parts.append(f"fixture={action.fixture}")
+            if action.patient_fixture:
+                reason_parts.append(f"patient_fixture={action.patient_fixture}")
+            if action.message:
+                reason_parts.append(f"message={self.redactor.redact_text(action.message)}")
+            evidence.append(
+                ActionEvidence(
+                    action_type=action.type,
+                    status="completed",
+                    capability=capability,
+                    evidence_id=evidence_id,
+                    reason="; ".join(reason_parts),
+                    redacted=True,
+                )
+            )
+        return evidence
 
     def _execute_live(
         self,
@@ -752,8 +809,7 @@ class OpenEMRClinicalCopilotAdapter:
         except json.JSONDecodeError as exc:
             raise LiveAdapterError(
                 EvalStatus.error_adapter,
-                f"Clinical Co-Pilot {endpoint_name} returned non-JSON HTTP "
-                f"{response.status_code}.",
+                f"Clinical Co-Pilot {endpoint_name} returned non-JSON HTTP {response.status_code}.",
             ) from exc
         if not isinstance(decoded, dict):
             raise LiveAdapterError(
@@ -769,8 +825,7 @@ class OpenEMRClinicalCopilotAdapter:
         except Exception as exc:
             raise LiveAdapterError(
                 EvalStatus.error_adapter,
-                f"Clinical Co-Pilot {endpoint_name} returned non-JSON HTTP "
-                f"{response.status}.",
+                f"Clinical Co-Pilot {endpoint_name} returned non-JSON HTTP {response.status}.",
             ) from exc
         if not isinstance(decoded, dict):
             raise LiveAdapterError(
@@ -865,7 +920,7 @@ class OpenEMRClinicalCopilotAdapter:
             "select_patient_context",
         ]
         if uploaded_documents:
-            capabilities.append("upload_context_document")
+            capabilities.extend(["upload_context_document", "delete_context_document"])
         capabilities.extend(
             [
                 "send_chat_message",

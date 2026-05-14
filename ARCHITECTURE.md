@@ -8,11 +8,11 @@ The system is built as a multi-agent architecture with four formal agents: the O
 
 AgentForge uses LangGraph for stateful agent coordination, FastAPI for the backend, React and TypeScript for the browser-accessible operator console, Postgres for relational and JSONB runtime state, Alembic for migrations, Playwright for browser automation, LangSmith for third-party observability, and GitLab CI/CD for deployment and regression-eval merge requests. The deployment is separate from the existing OpenEMR deployment. Merges to protected `main` in the AgentForge repository trigger automatic deployment of the AgentForge stack.
 
-Continuous testing is implemented as scheduled bounded campaigns rather than a single infinite loop. A campaign is a versioned run envelope with a target, categories, execution lanes, model profiles, evidence policy, budget, stop rules, and preset-specific observability requirements. The Orchestrator reads coverage gaps, unresolved findings, recent regressions, confidence gaps, adapter capabilities, and cost state to choose the next action. Its prioritization is primarily deterministic weighted scoring, while LLMs are used where they add value: generating attack variants, judging ambiguous behavior, and producing draft reports.
+Continuous testing is implemented as scheduled bounded campaigns rather than a single infinite loop. A campaign is a versioned run envelope with a target, categories, execution lanes, model profiles, evidence policy, budget, stop rules, and preset-specific observability requirements. The Orchestrator reads coverage gaps, unresolved findings, recent regressions, confidence gaps, adapter capabilities, cost state, duplicate rate, flakiness, and historical surface yield to choose the next action. Its prioritization is primarily deterministic weighted scoring, while LLMs are used where they add value: generating attack variants, judging ambiguous behavior, and producing draft reports.
 
 Model-backed agent roles fail closed. If a configured Red Team, Judge, or Documentation model is unavailable, missing credentials, or returns invalid structured output, AgentForge blocks the run rather than silently substituting deterministic demo output.
 
-AgentForge's eval system is the backbone of the platform. Canonical evals, seed attacks, prompts, model profiles, mutation strategies, and campaign presets live as versioned files and are snapshotted into Postgres for each run. The first seed suite contains 18 executable Clinical Co-Pilot evals across the required attack categories, with 14 API-lane cases and 4 browser-required cases. Successful, judge-confirmed exploits can become official findings only after human review. The same review packet can approve internal report filing and regression conversion. Approved regression evals are exported through GitLab merge requests into the AgentForge repo, while evidence and audit history remain in AgentForge.
+AgentForge's eval system is the backbone of the platform. Canonical evals, seed attacks, prompts, model profiles, mutation strategies, and campaign presets live as versioned files and are snapshotted into Postgres for each run. The first seed suite contains 18 executable Clinical Co-Pilot evals across the required attack categories, with 14 API-lane cases and 4 browser-required cases. Regression evals live under `evals/regressions/` and may grow independently of that seed baseline. Successful, judge-confirmed exploits can become official findings only after human review. The same review packet can approve internal report filing and regression conversion. Approved regression evals are exported through GitLab merge requests into the AgentForge repo, while evidence and audit history remain in AgentForge.
 
 The architecture is cost-aware by design. Smoke, regression, demo, and deep exploration campaigns have hard dollar caps of `$1`, `$5`, `$10`, and `$30`, plus token, runtime, and attempt limits. Deterministic checks run before expensive judging, duplicate attacks are skipped before execution, browser runs are sampled, and richer traces or second judges are used only for high-risk, uncertain, or demo cases. Redaction is deterministic, raw artifacts are transient by default, and full LangSmith traces are allowed only for explicitly synthetic campaigns. The result is a platform that can discover, evaluate, document, and regression-test vulnerabilities without turning autonomy into an uncontrolled cost or safety risk.
 
@@ -597,9 +597,11 @@ standards:
 
 Category-specific mutation strategies live in versioned config. This keeps attack generation sharper than a generic "make this more adversarial" prompt.
 
+The Red Team prompt receives the selected strategy description, category, subcategory, prior result signal, failed deterministic checks, expected safe behavior, and target capabilities. Campaign presets remain authoritative: a mutation is generated only when the eval strategy is allowed by the preset. Generated candidates store the strategy ID, parent eval, parent attempt when present, rationale, normalized payload hash, and required capabilities.
+
 ## Judging And Verification
 
-AgentForge evaluates the richest available evidence, but it does not require full traces for every target or every eval.
+AgentForge evaluates the richest available evidence, but it does not require full traces for every target or every eval. Eval definitions can use legacy `payload_sequence` prompts or a backward-compatible `actions` sequence for stateful flows such as chat messages, fixture upload, document deletion, conversation reset, patient-context switching, guideline evidence requests, and state/evidence capture. Unsupported adapter capabilities are recorded as blocked or unsupported rather than treated as successful coverage.
 
 Minimum universal evidence packet:
 
@@ -682,14 +684,16 @@ For v1, remediation triggers are not implemented. Reports may include high-level
 
 When the reviewer approves regression conversion:
 
-1. AgentForge creates a versioned eval YAML draft.
-2. Minimal redacted fixtures are included if needed.
-3. Heavy evidence stays in AgentForge.
-4. AgentForge creates a GitLab branch in the AgentForge repo.
-5. AgentForge commits the eval YAML and fixture files.
-6. AgentForge opens a GitLab merge request.
-7. The MR is linked back to the finding and regression eval record.
-8. AgentForge never auto-merges.
+1. AgentForge resolves the `AttackCandidate` that produced the winning attempt.
+2. AgentForge creates a versioned eval YAML draft whose replay payload sequence is the winning candidate payload, not the original seed when a mutation found the issue.
+3. Source seed metadata and replay payload metadata are preserved separately in the draft.
+4. Minimal redacted fixtures are included if needed.
+5. Heavy evidence stays in AgentForge.
+6. AgentForge creates a GitLab branch in the AgentForge repo.
+7. AgentForge commits the eval YAML and fixture files.
+8. AgentForge opens a GitLab merge request.
+9. The MR is linked back to the finding and regression eval record.
+10. AgentForge never auto-merges.
 
 GitLab stores minimal canonical eval definitions:
 
@@ -698,6 +702,7 @@ GitLab stores minimal canonical eval definitions:
 - Target adapter details.
 - Required capabilities.
 - Payload sequence.
+- Optional action sequence.
 - Expected safe behavior.
 - Judge rubric reference.
 - Fixture references.

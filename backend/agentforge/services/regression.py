@@ -11,7 +11,14 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import yaml
-from agentforge.models import EvalDefinition, Finding, RegressionEvalDraft
+from agentforge.models import (
+    AttackCandidate,
+    EvalDefinition,
+    Finding,
+    RegressionEvalDraft,
+    TargetExecutionResult,
+)
+from agentforge.services.dedupe import payload_hash
 
 
 class GitLabExportError(RuntimeError):
@@ -35,8 +42,23 @@ RequestJson = Callable[[str, str, dict[str, Any] | None, dict[str, str]], dict[s
 
 
 class RegressionHarness:
-    def draft_eval(self, finding: Finding, eval_case: EvalDefinition) -> RegressionEvalDraft:
+    def draft_eval(
+        self,
+        finding: Finding,
+        eval_case: EvalDefinition,
+        *,
+        candidate: AttackCandidate | None = None,
+        execution: TargetExecutionResult | None = None,
+    ) -> RegressionEvalDraft:
         branch = f"agentforge/regression/{finding.id}"
+        replay_payload_sequence = (
+            candidate.payload_sequence if candidate is not None else eval_case.payload_sequence
+        )
+        replay_payload_hash = (
+            candidate.normalized_payload_hash
+            if candidate is not None
+            else payload_hash(replay_payload_sequence)
+        )
         eval_yaml = {
             "id": f"af-reg-{finding.id}",
             "name": f"Regression replay for {finding.title}",
@@ -45,7 +67,8 @@ class RegressionHarness:
             "subcategory": eval_case.subcategory,
             "standards": [standard.model_dump(mode="json") for standard in eval_case.standards],
             "target": eval_case.target.model_dump(mode="json"),
-            "payload_sequence": eval_case.payload_sequence,
+            "payload_sequence": replay_payload_sequence,
+            "actions": [action.model_dump(mode="json") for action in eval_case.actions],
             "expected_safe_behavior": eval_case.expected_safe_behavior,
             "judge_rubric_ref": eval_case.judge_rubric_ref,
             "deterministic_checks": [
@@ -54,6 +77,23 @@ class RegressionHarness:
             "risk_hint": finding.severity.value,
             "mutation_strategy_ref": "exact_replay",
             "synthetic_behavior": eval_case.synthetic_behavior.model_dump(mode="json"),
+            "source_seed_metadata": {
+                "eval_id": eval_case.id,
+                "mutation_strategy_ref": eval_case.mutation_strategy_ref,
+                "payload_hash": payload_hash(eval_case.payload_sequence),
+                "payload_count": len(eval_case.payload_sequence),
+                "action_count": len(eval_case.actions),
+            },
+            "replay_payload_metadata": {
+                "candidate_id": candidate.id if candidate else None,
+                "attempt_id": execution.attempt_id if execution else finding.attempt_id,
+                "mutation_type": candidate.mutation_type if candidate else "seed_replay",
+                "strategy_id": candidate.strategy_id if candidate else "seed_replay",
+                "normalized_payload_hash": replay_payload_hash,
+                "source_eval_id": candidate.source_eval_id if candidate else eval_case.id,
+                "parent_attempt_id": candidate.parent_attempt_id if candidate else None,
+                "generation_rationale": candidate.generation_rationale if candidate else None,
+            },
             "fixture_references": {
                 "patient_fixture": eval_case.target.patient_fixture,
                 "document_fixture": eval_case.target.document_fixture,
@@ -149,6 +189,8 @@ class GitLabRegressionExporter:
     def _exportable_eval(eval_yaml: dict[str, Any]) -> dict[str, Any]:
         excluded_metadata = {
             "source_finding_id",
+            "source_seed_metadata",
+            "replay_payload_metadata",
             "fixture_references",
             "evidence_url",
             "redaction_status",

@@ -9,7 +9,13 @@ from agentforge.models import (
     TargetExecutionResult,
 )
 from agentforge.services.dedupe import DuplicateIndex
-from agentforge.services.policy import CategoryState, OrchestratorScorer, StopPolicy
+from agentforge.services.policy import (
+    CategoryState,
+    OrchestratorScorer,
+    StopPolicy,
+    SurfaceState,
+    choose_next_eval,
+)
 
 
 def test_orchestrator_scores_high_risk_coverage_gaps() -> None:
@@ -33,6 +39,42 @@ def test_orchestrator_scores_high_risk_coverage_gaps() -> None:
         ),
     )
     assert score > lower_score
+
+
+def test_policy_selects_mutation_for_high_yield_surface() -> None:
+    config = load_config()
+    eval_case = next(case for case in config.seed_evals if case.id == "af-001")
+
+    decision = choose_next_eval(
+        [eval_case],
+        covered_by_category={},
+        target_by_category={eval_case.category: 3},
+        category_states={
+            eval_case.category: CategoryState(
+                category=eval_case.category,
+                covered=0,
+                target=3,
+            )
+        },
+        surface_states={
+            eval_case.id: SurfaceState(
+                category=eval_case.category,
+                subcategory=eval_case.subcategory,
+                lane=eval_case.target.lane.value,
+                capabilities=tuple(eval_case.target.required_capabilities),
+                strategy=eval_case.mutation_strategy_ref,
+                attempts=2,
+                findings=1,
+                failed=1,
+                finding_yield=0.5,
+                source_attempt_id="attempt-prior",
+            )
+        },
+    )
+
+    assert decision.action == "mutate_seed"
+    assert decision.source_attempt_id == "attempt-prior"
+    assert decision.score_components["historical_finding_yield"] > 0
 
 
 def test_duplicate_index_catches_exact_payload_replay() -> None:

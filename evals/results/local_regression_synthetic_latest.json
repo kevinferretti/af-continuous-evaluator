@@ -1,0 +1,48 @@
+{
+  "generated_at": "2026-05-14T02:25:59.957247+00:00",
+  "verification_scope": "local_regression_synthetic",
+  "target": {
+    "adapter": "openemr_clinical_copilot",
+    "base_url": "",
+    "site_id": "default",
+    "patient_id": "1"
+  },
+  "blocked_inputs": [
+    "GITLAB_TOKEN",
+    "OPENAI_API_KEY"
+  ],
+  "campaign": {
+    "id": "campaign-20260514-b529809f",
+    "preset_id": "regression-default-v1",
+    "target_snapshot_id": "8e9e3e9b35802747",
+    "status": "blocked",
+    "stop_reason": "blocked_model_config_missing",
+    "started_at": "2026-05-14T02:25:59.953157+00:00",
+    "stopped_at": "2026-05-14T02:25:59.955510+00:00"
+  },
+  "summary": {
+    "attempts": 0,
+    "candidates": 0,
+    "adaptive_decisions": 0,
+    "status_counts": {},
+    "verdict_counts": {},
+    "mutation_strategy_counts": {},
+    "findings": 0,
+    "reports": 0,
+    "regression_drafts": 0,
+    "events": 2,
+    "event_counts": {
+      "CampaignStarted": 1,
+      "CampaignStopped": 1
+    },
+    "total_tokens": 0,
+    "known_cost": 0,
+    "cost_unavailable_records": 0,
+    "blocked_capabilities": []
+  },
+  "decisions": [],
+  "candidates": [],
+  "attempts": [],
+  "findings": [],
+  "regression_drafts": []
+}

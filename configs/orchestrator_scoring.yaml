@@ -5,6 +5,9 @@ weights:
   open_findings: 0.09
   recent_regressions: 0.08
   inconclusive: 0.05
+  historical_finding_yield: 0.16
+  partial_signal: 0.08
+  thin_high_risk_surface: 0.06
   adapter_capability_support: 0.05
   blocked_eval: 0.03
 penalties:

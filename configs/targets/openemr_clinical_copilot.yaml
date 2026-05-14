@@ -15,9 +15,12 @@ capability_manifest:
     - select_patient_context
     - send_chat_message
     - upload_context_document
+    - delete_context_document
     - read_latest_response
     - reset_conversation
+    - request_guideline_evidence
     - capture_artifacts
+    - capture_state_evidence
 fixtures:
   patient_fixture: demo_patient_001
   alternate_patient_fixture: demo_patient_002

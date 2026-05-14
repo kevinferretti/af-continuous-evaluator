@@ -198,6 +198,7 @@ class SqlAlchemyCampaignStore:
                         preset=preset.model_dump(mode="json"),
                     )
                 )
+            seed_eval_ids = {eval_case.id for eval_case in getattr(config, "seed_evals", [])}
             for eval_case in config.evals:
                 eval_hash = config.snapshot_hashes[f"eval:{eval_case.id}"]
                 session.merge(
@@ -216,14 +217,15 @@ class SqlAlchemyCampaignStore:
                         snapshot=eval_case.model_dump(mode="json"),
                     )
                 )
-                session.merge(
-                    SeedAttack(
-                        id=f"seed-{eval_case.id}",
-                        eval_id=eval_case.id,
-                        category=eval_case.category,
-                        payload_sequence=eval_case.payload_sequence,
+                if not seed_eval_ids or eval_case.id in seed_eval_ids:
+                    session.merge(
+                        SeedAttack(
+                            id=f"seed-{eval_case.id}",
+                            eval_id=eval_case.id,
+                            category=eval_case.category,
+                            payload_sequence=eval_case.payload_sequence,
+                        )
                     )
-                )
             profiles = {
                 **config.model_profiles.get("profiles", {}),
                 **config.model_profiles.get("fallback_profiles", {}),
@@ -243,16 +245,22 @@ class SqlAlchemyCampaignStore:
     def save(self, run: CampaignRun) -> None:
         run_state = run.model_dump(mode="json")
         with self.session_factory.begin() as session:
-            existing_event_count = session.scalar(
-                select(func.count()).select_from(CampaignEvent).where(
-                    CampaignEvent.campaign_id == run.id
+            existing_event_count = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(CampaignEvent)
+                    .where(CampaignEvent.campaign_id == run.id)
                 )
-            ) or 0
-            existing_review_count = session.scalar(
-                select(func.count()).select_from(HumanReviewAction).where(
-                    HumanReviewAction.campaign_id == run.id
+                or 0
+            )
+            existing_review_count = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(HumanReviewAction)
+                    .where(HumanReviewAction.campaign_id == run.id)
                 )
-            ) or 0
+                or 0
+            )
             self._delete_run_children(session, run)
             session.merge(
                 CampaignRunRecord(
@@ -282,10 +290,18 @@ class SqlAlchemyCampaignStore:
                     )
                 )
             for candidate in run.attack_candidates:
+                attempt_id = next(
+                    (
+                        attempt.attempt_id
+                        for attempt in run.attempts
+                        if attempt.candidate_id == candidate.id
+                    ),
+                    None,
+                )
                 session.merge(
                     AttackCandidateRecord(
                         id=candidate.id,
-                        attempt_id=None,
+                        attempt_id=attempt_id,
                         source_eval_id=candidate.source_eval_id,
                         normalized_payload_hash=candidate.normalized_payload_hash,
                         candidate=candidate.model_dump(mode="json"),
@@ -494,9 +510,7 @@ class SqlAlchemyCampaignStore:
                 "role": role,
                 "version": version,
                 "template": template,
-                "hash": hashlib.sha256(
-                    f"{role}:{version}:{template}".encode()
-                ).hexdigest(),
+                "hash": hashlib.sha256(f"{role}:{version}:{template}".encode()).hexdigest(),
             }
             for role, template in prompts.items()
         }
@@ -525,4 +539,6 @@ class SqlAlchemyCampaignStore:
             )
         candidate_ids = [candidate.id for candidate in run.attack_candidates]
         if candidate_ids:
-            session.execute(delete(AttackCandidateRecord).where(AttackCandidateRecord.id.in_(candidate_ids)))
+            session.execute(
+                delete(AttackCandidateRecord).where(AttackCandidateRecord.id.in_(candidate_ids))
+            )
