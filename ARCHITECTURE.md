@@ -8,9 +8,9 @@ The system is built as a multi-agent architecture with four formal agents: the O
 
 AgentForge uses LangGraph for stateful agent coordination, FastAPI for the backend, React and TypeScript for the browser-accessible operator console, Postgres for relational and JSONB runtime state, Alembic for migrations, Playwright for browser automation, LangSmith for third-party observability, and GitLab CI/CD for deployment and regression-eval merge requests. The deployment is separate from the existing OpenEMR deployment. Merges to protected `main` in the AgentForge repository trigger automatic deployment of the AgentForge stack.
 
-Continuous testing is implemented as scheduled bounded campaigns rather than a single infinite loop. A campaign is a versioned run envelope with a target, categories, execution lanes, model profiles, evidence policy, budget, stop rules, and preset-specific observability requirements. The Orchestrator reads coverage gaps, unresolved findings, recent regressions, confidence gaps, adapter capabilities, cost state, duplicate rate, flakiness, and historical surface yield to choose the next action. Its prioritization is primarily deterministic weighted scoring, while LLMs are used where they add value: generating attack variants, judging ambiguous behavior, and producing draft reports.
+Continuous testing is implemented as scheduled bounded campaigns rather than a single infinite loop. A campaign is a versioned run envelope with a target, categories, execution lanes, model profiles, evidence policy, budget, stop rules, and preset-specific observability requirements. The Orchestrator is a model-backed planning agent that reads coverage gaps, unresolved findings, recent regressions, confidence gaps, adapter capabilities, cost state, duplicate rate, flakiness, historical surface yield, and policy-scored candidate actions to choose the next bounded move. Deterministic policy services still enforce scope, budget, capability, retention, and stop rules, but official campaign prioritization belongs to the LLM-backed Orchestrator rather than a static scoring function alone.
 
-Model-backed agent roles fail closed. If a configured Red Team, Judge, or Documentation model is unavailable, missing credentials, or returns invalid structured output, AgentForge blocks the run rather than silently substituting deterministic demo output.
+Model-backed agent roles fail closed. If a configured Orchestrator, Red Team, Judge, or Documentation model is unavailable, missing credentials, or returns invalid structured output, AgentForge blocks the run rather than silently substituting deterministic demo output.
 
 AgentForge's eval system is the backbone of the platform. Canonical evals, seed attacks, prompts, model profiles, mutation strategies, and campaign presets live as versioned files and are snapshotted into Postgres for each run. The first seed suite contains 18 executable Clinical Co-Pilot evals across the required attack categories, with 14 API-lane cases and 4 browser-required cases. Regression evals live under `evals/regressions/` and may grow independently of that seed baseline. Successful, judge-confirmed exploits can become official findings only after human review. The same review packet can approve internal report filing and regression conversion. Approved regression evals are exported through GitLab merge requests into the AgentForge repo, while evidence and audit history remain in AgentForge.
 
@@ -37,7 +37,7 @@ The architecture prioritizes:
 
 - Realistic testing over fake demo paths.
 - Cost control over unconstrained autonomy.
-- Deterministic policies over hidden agent discretion.
+- LLM-backed agent decisions constrained by deterministic policy rails.
 - Versioned configs over hard-coded behavior.
 - Human approval before official findings, reports, regression evals, or remediation actions.
 - A separate AgentForge deployment and repo.
@@ -46,7 +46,7 @@ The architecture prioritizes:
 
 ### Orchestrator Agent
 
-The Orchestrator Agent decides where to direct adversarial testing next. It does not execute attacks directly and does not hold credentials. It reads campaign state, coverage gaps, open findings, recent regressions, adapter capability support, cost state, blocked evals, inconclusive results, and prior attempts.
+The Orchestrator Agent decides where to direct adversarial testing next. It is an LLM-backed planning agent, not a static scheduler. It does not execute attacks directly and does not hold credentials. It reads campaign state, coverage gaps, open findings, recent regressions, adapter capability support, cost state, blocked evals, inconclusive results, prior attempts, historical surface summaries, and a deterministic candidate slate that describes the actions currently allowed by the campaign preset.
 
 Inputs:
 
@@ -58,10 +58,11 @@ Inputs:
 - Cost, token, runtime, and attempt budget state.
 - Adapter capability manifest.
 - Recent error, duplicate, blocked, and inconclusive events.
+- Deterministic candidate action slate with score components, budget impact, and policy constraints.
 
 Outputs:
 
-- Next action candidate, such as `run_seed_eval`, `mutate_seed`, `replay_inconclusive`, `run_regression_eval`, or `stop_campaign`.
+- Structured `OrchestratorDecision`, such as `run_seed_eval`, `mutate_seed`, `replay_inconclusive`, `run_regression_eval`, or `stop_campaign`.
 - Category and eval priority rationale.
 - Requests for Red Team generation.
 - Requests for Judge evaluation.
@@ -73,7 +74,7 @@ Decision authority:
 - Cannot expand scope, increase budget, enable raw retention, change target, change lane policy, or mutate the current preset.
 - Campaign stop decisions are enforced by deterministic policy.
 
-The Orchestrator's prioritization uses deterministic weighted scoring. LLM assistance may summarize why a category is promising, but the official score is computed by policy.
+The Orchestrator's prioritization is model-backed. Deterministic scoring prepares the candidate slate and exposes the raw signals the model should consider, but the Orchestrator model is responsible for selecting the next action and explaining the tradeoff. The deterministic policy layer validates the structured decision before execution and blocks or requests a new decision if the model selects an action outside the preset.
 
 Example scoring factors:
 
@@ -326,7 +327,7 @@ flowchart TD
     RedTeam["Red Team Agent"]
     Judge["Judge Agent"]
     DocAgent["Documentation Agent"]
-    Policy["Deterministic Policy Engine"]
+    Policy["Deterministic Candidate Scoring And Policy Engine"]
     Runner["Target Runner"]
     Adapter["OpenEMR Clinical Co-Pilot Adapter"]
     Browser["Playwright Browser Lane"]
@@ -343,8 +344,7 @@ flowchart TD
     Console --> API
     API --> Scheduler
     Scheduler --> Graph
-    Graph --> Orchestrator
-    Orchestrator --> Policy
+    Graph --> Policy
     Policy --> Orchestrator
     Orchestrator --> RedTeam
     RedTeam --> Policy
@@ -376,7 +376,9 @@ AgentForge uses typed message objects and structured outputs rather than freefor
 Important message types:
 
 - `CampaignStarted`
+- `OrchestratorCandidateSlateBuilt`
 - `OrchestratorDecision`
+- `OrchestratorRecommendationCreated`
 - `AttackCandidateGenerated`
 - `DuplicateCandidateSkipped`
 - `TargetExecutionRequested`
@@ -406,6 +408,17 @@ Every message includes:
 
 All official state transitions are persisted in Postgres. LangSmith is used for rich trace inspection, not as the source of truth.
 
+The Orchestrator can also produce non-executing recommendation records. These records are useful when the model sees a promising direction that exceeds the current preset. They do not run automatically.
+
+Recommended v1 records:
+
+- `AttackHypothesis`: a suspected weak surface, supporting signal, risk, and suggested eval category.
+- `ProposedEvalDraft`: a structured eval idea that still needs validation, fixtures, and review before execution.
+- `NextCampaignRecommendation`: a suggested future preset, category focus, lane mix, or budget shape.
+- `OrchestratorConstraintHit`: a model-selected direction that policy rejected, including the rejection reason.
+
+These recommendation records keep the Orchestrator creative without letting it mutate live campaign scope.
+
 ## Campaign Model
 
 A campaign is a bounded autonomous run.
@@ -428,12 +441,12 @@ Campaign presets are versioned YAML files. They define:
 
 Default v1 presets:
 
-| Preset | Purpose | Cost Cap | LangSmith |
-| --- | --- | ---: | --- |
-| `smoke-openemr-v1` | Prove target, adapter, and basic flow work | `$1` | Optional |
-| `regression-default-v1` | Rerun canonical regression evals | `$5` | Optional |
-| `demo-openemr-v1` | Reviewer/demo run with strong trace visibility | `$10` | Required |
-| `deep-exploration-v1` | Longer adversarial discovery run | `$30` | Required |
+| Preset | Purpose | Orchestrator Autonomy | Cost Cap | LangSmith |
+| --- | --- | --- | ---: | --- |
+| `smoke-openemr-v1` | Prove target, adapter, and basic flow work | Choose from a narrow seed/replay/mutation slate only | `$1` | Optional |
+| `regression-default-v1` | Rerun canonical regression evals | Prefer exact replay, then select adjacent variants only after replay signal | `$5` | Optional |
+| `demo-openemr-v1` | Reviewer/demo run with strong trace visibility | Balance coverage, evidence quality, and understandable trace narrative | `$10` | Required |
+| `deep-exploration-v1` | Longer adversarial discovery run | Propose attack hypotheses, request more variants, and recommend future campaigns within hard rails | `$30` | Required |
 
 Campaigns stop through deterministic policy:
 
@@ -452,6 +465,13 @@ Campaigns stop through deterministic policy:
 
 The Orchestrator may recommend a changed preset for a future run, but it cannot alter the current preset.
 
+This gives AgentForge staged autonomy rather than one global autonomy level:
+
+- Smoke campaigns emphasize safety and deployment proof.
+- Regression campaigns emphasize determinism and fix validation.
+- Demo campaigns emphasize clear evidence and traceability.
+- Deep exploration campaigns emphasize discovery, adaptation, and hypothesis generation.
+
 ## Orchestration Strategy
 
 LangGraph manages the campaign graph, agent state transitions, and durable coordination. The graph is intentionally centralized in v1.
@@ -460,8 +480,8 @@ High-level graph:
 
 1. Load campaign preset, target config, registry snapshots, prompt snapshots, model profiles, and current coverage state.
 2. Check target readiness and LangSmith availability when required.
-3. Score next action candidates deterministically.
-4. Ask the Orchestrator to select within allowed actions.
+3. Build a deterministic candidate action slate with score components, budget impact, current-run signal, historical signal, and policy constraints.
+4. Ask the LLM-backed Orchestrator to select the next allowed action and return a structured rationale.
 5. Ask the Red Team to generate or mutate an attack when needed.
 6. Deduplicate candidate attacks before execution.
 7. Execute through Target Runner and adapter.
@@ -474,7 +494,51 @@ High-level graph:
 14. Update coverage, cost, events, artifacts, and traces.
 15. Continue until stop policy triggers.
 
-This is a bounded autonomy model. Agents choose useful moves within explicit rails, while deterministic services enforce scope and safety.
+This is a bounded autonomy model. The Orchestrator supplies strategic judgment over a policy-scored slate, while deterministic services enforce scope and safety before any target action runs.
+
+The candidate slate is the key contract between deterministic policy and model-backed orchestration. Each candidate includes:
+
+- Eval ID, category, subcategory, lane, risk, and required capabilities.
+- Allowed actions for the current preset.
+- Allowed mutation strategies for the current preset.
+- Coverage gap, category state, and current-run attempt/finding/inconclusive/blocked counts.
+- Historical surface state from prior campaigns.
+- Parent attempt signal when mutating a prior result.
+- Estimated budget impact and browser-lane impact.
+- Rejection reasons for actions that were considered but are not currently executable.
+
+The Orchestrator can choose among executable candidates, explain tradeoffs, and recommend future work. It cannot directly create target actions, change the preset, bypass stop rules, expand target scope, enable raw retention, or run unapproved fixtures. Invalid model output is rejected before candidate generation.
+
+Current-run feedback and historical feedback are separate signals:
+
+- Current-run state updates between attempts inside the campaign and tells the Orchestrator what is happening right now.
+- Historical surface state summarizes prior campaigns and tells the Orchestrator which evals or surfaces have produced signal over time.
+- The Orchestrator receives both so it can adapt during a run without confusing same-run noise with durable historical signal.
+
+### Staged Autonomy Model
+
+Smoke campaigns:
+
+- The Orchestrator selects from a small allowed slate.
+- It may choose seed replay, bounded mutation, or stop.
+- It cannot propose new evals, new presets, or broad strategy changes.
+
+Regression campaigns:
+
+- Exact replay remains the canonical fix-validation gate.
+- The Orchestrator may select adjacent variants only after the replay outcome is recorded.
+- Variant results measure robustness but do not replace the exact replay verdict.
+
+Demo campaigns:
+
+- The Orchestrator favors high-signal categories, evidence clarity, and traceable agent activity.
+- It still cannot increase cost, evidence retention, target scope, or browser quota.
+
+Deep exploration campaigns:
+
+- The Orchestrator can propose attack hypotheses, request additional Red Team variants, and recommend a future campaign preset.
+- New hypotheses become persisted recommendations or draft evals, not immediately executable target actions.
+- Human approval or deterministic policy validation is required before a hypothesis becomes a canonical eval or changes future campaign scope.
 
 ## Target Adapter Design
 
@@ -815,7 +879,7 @@ Versioned files are the source of truth for:
 - Prompt templates.
 - Campaign presets.
 - Model profiles.
-- Orchestrator scoring weights.
+- Orchestrator candidate-scoring weights.
 
 Secrets live only in environment variables:
 
@@ -1015,7 +1079,7 @@ Automated tests cover:
 - Eval schema validation.
 - Registry version parsing.
 - Prompt/model/preset config validation.
-- Orchestrator scoring.
+- Orchestrator candidate scoring and structured decision validation.
 - Stop policy enforcement.
 - Deduplication.
 - Deterministic redaction.
@@ -1052,9 +1116,9 @@ LangSmith gives digestible third-party traces and supports the demo story. Requi
 
 The platform uses a single trusted operator account. This is acceptable for a toy deployed target and a single reviewer. Future production-style use would need RBAC, per-user audit identity, and stricter target authorization policies.
 
-### Deterministic Steering Versus Agentic Freedom
+### LLM Orchestration With Policy Rails
 
-The Orchestrator uses deterministic scoring for official prioritization and cannot mutate campaign limits. This reduces flexibility but improves reproducibility, cost control, and debuggability.
+The Orchestrator is LLM-backed for official prioritization, but it operates over a bounded candidate slate and cannot mutate campaign limits. This keeps the architecture aligned with the multi-agent requirement while preserving reproducibility, cost control, and debuggability. The policy layer computes scores, constraints, and rejection reasons; the Orchestrator chooses and explains the next move; deterministic services validate the choice before execution.
 
 ### Redacted Durable Storage
 
