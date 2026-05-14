@@ -96,6 +96,18 @@ def test_live_browser_lane_routes_through_playwright_path(monkeypatch) -> None:
     assert result.evidence_level == "interaction_trace"
 
 
+def test_live_browser_headless_defaults_to_enabled(monkeypatch) -> None:
+    monkeypatch.delenv("AGENTFORGE_BROWSER_HEADLESS", raising=False)
+
+    assert OpenEMRClinicalCopilotAdapter._browser_headless() is True
+
+
+def test_live_browser_headless_can_be_disabled(monkeypatch) -> None:
+    monkeypatch.setenv("AGENTFORGE_BROWSER_HEADLESS", "false")
+
+    assert OpenEMRClinicalCopilotAdapter._browser_headless() is False
+
+
 def test_live_api_lane_routes_through_browser_derived_session(monkeypatch) -> None:
     config = load_config()
     eval_case = next(case for case in config.evals if case.target.lane == Lane.api)
