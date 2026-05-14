@@ -91,8 +91,8 @@ Pop-Location
 - Local backend health check: `http://127.0.0.1:8000/healthz`
 - Local Postgres: `localhost:5432`
 - Vite proxies `/api` and `/healthz` to `http://127.0.0.1:8000`.
-- Deployed AgentForge operator console: `http://104.131.87.143`
-- Deployed Caddy hostname: `http://104-131-87-143.sslip.io`
+- Deployed AgentForge operator console: `https://104-131-87-143.sslip.io`
+- Deployed raw-IP fallback: `http://104.131.87.143`
 - Live OpenEMR Clinical Co-Pilot target: `http://161.35.128.114`
 
 ## Runtime Notes
@@ -100,7 +100,7 @@ Pop-Location
 - Local development uses `AGENTFORGE_ENV=local`; deployed runtime uses `AGENTFORGE_ENV=deployed`.
 - The local operator password defaults to `agentforge-local` when `AGENTFORGE_OPERATOR_PASSWORD` is unset.
 - Local CORS allows `http://localhost:5173` and `http://127.0.0.1:5173`.
-- Production exposes Caddy on ports `80` and `443`; Postgres and the API container are private to the Docker network.
+- Production exposes Caddy on ports `80` and `443`; the sslip hostname uses Caddy internal TLS and will show an untrusted-certificate browser warning. Postgres and the API container are private to the Docker network.
 - The live target defaults are `TARGET_SITE_ID=default`, `TARGET_PATIENT_ID=1`, and `TARGET_TIMEOUT_SECONDS=120`.
 
 ## Secret Handling

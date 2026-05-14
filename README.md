@@ -225,10 +225,10 @@ Required one-time user setup:
 The deployed operator console URL is:
 
 ```text
-http://104.131.87.143
+https://104-131-87-143.sslip.io
 ```
 
-This IP-only MVP is HTTP. Add a real hostname and TLS before using production clinical credentials or live patient-adjacent target data.
+This MVP uses Caddy internal TLS on the sslip hostname, so browsers will warn that the certificate is not trusted. Proceed through the warning for demo/QA access. Add a real hostname and browser-trusted TLS before using production clinical credentials or live patient-adjacent target data.
 
 ## Required Configuration
 

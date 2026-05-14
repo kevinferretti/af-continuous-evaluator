@@ -21,5 +21,10 @@
 }
 
 http://104-131-87-143.sslip.io {
+	redir https://104-131-87-143.sslip.io{uri} permanent
+}
+
+104-131-87-143.sslip.io {
+	tls internal
 	import agentforge_routes
 }
