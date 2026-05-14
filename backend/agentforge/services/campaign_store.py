@@ -276,6 +276,7 @@ class SqlAlchemyCampaignStore:
                     run_state=run_state,
                 )
             )
+            session.flush()
             for event in run.events[existing_event_count:]:
                 session.add(
                     CampaignEvent(
@@ -287,24 +288,6 @@ class SqlAlchemyCampaignStore:
                         status=event.status,
                         detail=event.detail,
                         created_at=event.timestamp,
-                    )
-                )
-            for candidate in run.attack_candidates:
-                attempt_id = next(
-                    (
-                        attempt.attempt_id
-                        for attempt in run.attempts
-                        if attempt.candidate_id == candidate.id
-                    ),
-                    None,
-                )
-                session.merge(
-                    AttackCandidateRecord(
-                        id=candidate.id,
-                        attempt_id=attempt_id,
-                        source_eval_id=candidate.source_eval_id,
-                        normalized_payload_hash=candidate.normalized_payload_hash,
-                        candidate=candidate.model_dump(mode="json"),
                     )
                 )
             for attempt in run.attempts:
@@ -329,6 +312,25 @@ class SqlAlchemyCampaignStore:
                             redacted=artifact.redacted,
                         )
                     )
+            session.flush()
+            for candidate in run.attack_candidates:
+                attempt_id = next(
+                    (
+                        attempt.attempt_id
+                        for attempt in run.attempts
+                        if attempt.candidate_id == candidate.id
+                    ),
+                    None,
+                )
+                session.merge(
+                    AttackCandidateRecord(
+                        id=candidate.id,
+                        attempt_id=attempt_id,
+                        source_eval_id=candidate.source_eval_id,
+                        normalized_payload_hash=candidate.normalized_payload_hash,
+                        candidate=candidate.model_dump(mode="json"),
+                    )
+                )
             for attempt_id, verdict in run.verdicts.items():
                 session.add(
                     JudgeVerdictRecord(
@@ -356,6 +358,7 @@ class SqlAlchemyCampaignStore:
                         regression_recommended=finding.regression_recommended,
                     )
                 )
+            session.flush()
             for report in run.reports:
                 session.merge(
                     ReportVersionRecord(
@@ -380,6 +383,7 @@ class SqlAlchemyCampaignStore:
                         export_error=draft.export_error,
                     )
                 )
+                session.flush()
                 if draft.status in {"mr_created", "mr_blocked"} or draft.merge_request_url:
                     session.merge(
                         GitLabMergeRequestRecord(
@@ -523,6 +527,11 @@ class SqlAlchemyCampaignStore:
         session.execute(
             delete(CostUsageRecordTable).where(CostUsageRecordTable.campaign_id == run.id)
         )
+        candidate_ids = [candidate.id for candidate in run.attack_candidates]
+        if candidate_ids:
+            session.execute(
+                delete(AttackCandidateRecord).where(AttackCandidateRecord.id.in_(candidate_ids))
+            )
         if attempt_ids:
             session.execute(
                 delete(JudgeVerdictRecord).where(JudgeVerdictRecord.attempt_id.in_(attempt_ids))
@@ -536,9 +545,4 @@ class SqlAlchemyCampaignStore:
             )
             session.execute(
                 delete(RegressionEvalRecord).where(RegressionEvalRecord.id.in_(regression_ids))
-            )
-        candidate_ids = [candidate.id for candidate in run.attack_candidates]
-        if candidate_ids:
-            session.execute(
-                delete(AttackCandidateRecord).where(AttackCandidateRecord.id.in_(candidate_ids))
             )
