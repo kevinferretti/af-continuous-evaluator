@@ -288,13 +288,25 @@ class ProposedEvalDraft(BaseModel):
     rationale: str
 
 
+class CampaignLimitRecommendation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dollars: float | None = Field(default=None, ge=0)
+    tokens: int | None = Field(default=None, ge=0)
+    runtime_seconds: int | None = Field(default=None, ge=1)
+    attempts: int | None = Field(default=None, ge=1)
+    browser_attempts: int | None = Field(default=None, ge=0)
+
+
 class NextCampaignRecommendation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     preset_id: str | None = None
     categories: list[str] = Field(default_factory=list)
     rationale: str
-    suggested_limits: dict[str, Any] = Field(default_factory=dict)
+    suggested_limits: CampaignLimitRecommendation = Field(
+        default_factory=CampaignLimitRecommendation
+    )
 
 
 class OrchestratorRecommendation(BaseModel):
