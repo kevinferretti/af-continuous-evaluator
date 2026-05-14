@@ -108,6 +108,72 @@ def test_live_browser_headless_can_be_disabled(monkeypatch) -> None:
     assert OpenEMRClinicalCopilotAdapter._browser_headless() is False
 
 
+def test_playwright_bootstrap_uses_first_locator_property() -> None:
+    class FakeLocator:
+        def __init__(self, count: int = 1) -> None:
+            self._count = count
+            self.filled = None
+            self.selected = None
+            self.clicked = False
+
+        def fill(self, value, timeout):
+            self.filled = (value, timeout)
+
+        def count(self):
+            return self._count
+
+        def select_option(self, value):
+            self.selected = value
+
+        @property
+        def first(self):
+            return self
+
+        def click(self, timeout):
+            self.clicked = True
+
+    class FakePage:
+        def __init__(self) -> None:
+            self.locators = {
+                'input[name="authUser"]': FakeLocator(),
+                'input[name="clearPass"]': FakeLocator(),
+                'select[name="languageChoice"]': FakeLocator(),
+                'button[type="submit"], input[type="submit"]': FakeLocator(),
+            }
+            self.urls = []
+            self.content_calls = 0
+
+        def goto(self, url, wait_until, timeout):
+            self.urls.append((url, wait_until, timeout))
+
+        def locator(self, selector):
+            return self.locators[selector]
+
+        def wait_for_load_state(self, state, timeout):
+            self.waited = (state, timeout)
+
+        def content(self):
+            self.content_calls += 1
+            if self.content_calls == 1:
+                return "<html>logged in</html>"
+            return '<script>const csrfToken = "csrf-fixture-token";</script>'
+
+    page = FakePage()
+
+    token = OpenEMRClinicalCopilotAdapter()._bootstrap_playwright_session(
+        page,
+        base_url="http://target.example",
+        username="operator",
+        password="password",
+        site_id="default",
+        patient_id="1",
+        timeout_ms=1000,
+    )
+
+    assert token == "csrf-fixture-token"
+    assert page.locators['button[type="submit"], input[type="submit"]'].clicked is True
+
+
 def test_live_api_lane_routes_through_browser_derived_session(monkeypatch) -> None:
     config = load_config()
     eval_case = next(case for case in config.evals if case.target.lane == Lane.api)
