@@ -31,7 +31,12 @@ from agentforge.models import (
     FindingState,
     JudgeVerdict,
     MessageEnvelope,
+    OrchestratorCandidate,
+    OrchestratorCandidateSlate,
+    OrchestratorConstraintHit,
     OrchestratorDecision,
+    OrchestratorModelOutput,
+    OrchestratorRecommendation,
     ReportVersion,
     TargetExecutionResult,
 )
@@ -58,6 +63,7 @@ from agentforge.services.policy import (
     HistoricalSurfaceScoreService,
     StopPolicy,
     SurfaceState,
+    build_candidate_slate,
 )
 from agentforge.services.regression import (
     GitLabExportError,
@@ -289,10 +295,12 @@ class CampaignService:
                 eligible_for_turn,
                 covered_by_category,
                 target_by_category,
+                role_models=role_models,
             )
             if decision.action == "stop_campaign" or decision.eval_id is None:
-                run.status = "stopped"
-                run.stop_reason = "orchestrator_stop"
+                if run.status != "blocked":
+                    run.status = "stopped"
+                    run.stop_reason = "orchestrator_stop"
                 break
 
             eval_case = next(case for case in eligible if case.id == decision.eval_id)
@@ -465,32 +473,81 @@ class CampaignService:
         eligible_for_turn: list[EvalDefinition],
         covered_by_category: dict[str, int],
         target_by_category: dict[str, int],
+        role_models: dict[str, object] | None = None,
     ) -> OrchestratorDecision:
+        preset = self.preset_by_id(run.preset_id)
         category_states = self.category_states(run, covered_by_category, target_by_category)
         surface_states = self.surface_states(run)
-        try:
-            decision = self.orchestrator.decide(
-                eligible_for_turn,
-                covered_by_category,
-                target_by_category,
-                category_states,
-                surface_states,
+        adapter_capabilities = self.build_adapter().manifest().capabilities
+        slate = build_candidate_slate(
+            run=run,
+            preset=preset,
+            eligible_evals=eligible_for_turn,
+            covered_by_category=covered_by_category,
+            target_by_category=target_by_category,
+            category_states=category_states,
+            surface_states=surface_states,
+            adapter_capabilities=adapter_capabilities,
+            scoring_config=self.config.orchestrator_scoring,
+        )
+        run.events.append(
+            self.event(
+                "OrchestratorCandidateSlateBuilt",
+                run,
+                AgentRole.policy_engine,
+                status="ready" if slate.candidates else "empty",
+                detail=self.slate_event_detail(slate),
             )
-        except TypeError:
-            try:
-                decision = self.orchestrator.decide(
-                    eligible_for_turn,
-                    covered_by_category,
-                    target_by_category,
-                    category_states,
+        )
+        self.store.save(run)
+
+        model_profile = preset.model_profiles.get("orchestrator")
+        if role_models is None:
+            role_models, model_config_error = self.resolve_role_models(preset)
+            if model_config_error:
+                self.block_run(run, "blocked_model_config_missing", detail=model_config_error)
+                return OrchestratorDecision(
+                    action="stop_campaign",
+                    score=0,
+                    rationale="Campaign blocked by model configuration validation.",
+                    confidence=0,
+                    decision_source="fallback_policy",
+                    model_profile=model_profile,
                 )
-            except TypeError:
-                decision = self.orchestrator.decide(
-                    eligible_for_turn,
-                    covered_by_category,
-                    target_by_category,
-                )
+        decision = self.validated_orchestrator_decision(
+            run,
+            preset,
+            slate,
+            eligible_for_turn,
+            covered_by_category,
+            target_by_category,
+            category_states,
+            surface_states,
+            model=role_models.get("orchestrator"),
+            model_profile=model_profile,
+        )
         decision_surface = surface_states.get(decision.eval_id or "")
+        if decision.decision_source == "model" and decision.eval_id is not None:
+            eval_case = next(
+                (candidate for candidate in eligible_for_turn if candidate.id == decision.eval_id),
+                None,
+            )
+            if eval_case is not None:
+                self.record_model_cost(
+                    run,
+                    profile_id=model_profile,
+                    agent_role=AgentRole.orchestrator,
+                    eval_case=eval_case,
+                    input_parts=[slate.model_dump(mode="json")],
+                    output_parts=[
+                        decision.model_dump(mode="json"),
+                        [
+                            recommendation.model_dump(mode="json")
+                            for recommendation in run.orchestrator_recommendations
+                            if recommendation.id in decision.recommendation_ids
+                        ],
+                    ],
+                )
         run.events.append(
             self.event(
                 "OrchestratorDecision",
@@ -509,6 +566,469 @@ class CampaignService:
         )
         self.store.save(run)
         return decision
+
+    @staticmethod
+    def slate_event_detail(slate: OrchestratorCandidateSlate) -> dict[str, Any]:
+        return {
+            "slate_id": slate.id,
+            "mode": slate.mode,
+            "candidate_count": len(slate.candidates),
+            "rejected_candidate_count": len(slate.rejected_candidates),
+            "top_candidates": [
+                {
+                    "candidate_id": candidate.id,
+                    "eval_id": candidate.eval_id,
+                    "category": candidate.category,
+                    "subcategory": candidate.subcategory,
+                    "lane": candidate.lane.value,
+                    "risk": candidate.risk.value,
+                    "score": candidate.score,
+                    "allowed_actions": candidate.allowed_actions,
+                    "allowed_mutation_strategies": candidate.allowed_mutation_strategies,
+                    "policy_rejection_reasons": candidate.policy_rejection_reasons,
+                }
+                for candidate in slate.candidates[:5]
+            ],
+            "rejected_candidates": [
+                {
+                    "candidate_id": candidate.id,
+                    "eval_id": candidate.eval_id,
+                    "policy_rejection_reasons": candidate.policy_rejection_reasons,
+                    "unsupported_capabilities": candidate.unsupported_capabilities,
+                }
+                for candidate in slate.rejected_candidates[:10]
+            ],
+            "current_budget_state": slate.current_budget_state,
+            "allowed_lanes": [lane.value for lane in slate.allowed_lanes],
+            "rationale": slate.rationale,
+        }
+
+    def validated_orchestrator_decision(
+        self,
+        run: CampaignRun,
+        preset: CampaignPreset,
+        slate: OrchestratorCandidateSlate,
+        eligible_for_turn: list[EvalDefinition],
+        covered_by_category: dict[str, int],
+        target_by_category: dict[str, int],
+        category_states: dict[str, CategoryState],
+        surface_states: dict[str, SurfaceState],
+        *,
+        model: object | None,
+        model_profile: str | None,
+    ) -> OrchestratorDecision:
+        feedback: str | None = None
+        attempts = 2 if model is not None else 1
+        for attempt_index in range(attempts):
+            try:
+                decision = self.invoke_orchestrator(
+                    slate,
+                    eligible_for_turn,
+                    covered_by_category,
+                    target_by_category,
+                    category_states,
+                    surface_states,
+                    model=model,
+                    feedback=feedback,
+                    model_profile=model_profile,
+                )
+            except AgentModelExecutionError as exc:
+                self.stop_for_model_failure(
+                    run,
+                    role="orchestrator",
+                    profile_id=model_profile,
+                    error=exc,
+                )
+                return OrchestratorDecision(
+                    action="stop_campaign",
+                    score=0,
+                    rationale="Orchestrator model execution failed.",
+                    confidence=0,
+                    decision_source="model",
+                    model_profile=model_profile,
+                )
+            output = getattr(self.orchestrator, "last_model_output", None)
+            violations = self.validate_orchestrator_decision(
+                run,
+                preset,
+                slate,
+                decision,
+                output,
+            )
+            if not violations:
+                return self.accept_orchestrator_decision(run, slate, decision, output)
+
+            hit = self.record_orchestrator_constraint_hit(
+                run,
+                slate,
+                decision,
+                reason="invalid_orchestrator_decision",
+                detail={
+                    "violations": violations,
+                    "attempt": attempt_index + 1,
+                    "max_attempts": attempts,
+                },
+            )
+            feedback = "; ".join(violations)
+            decision.constraint_hit_ids.append(hit.id)
+            if attempt_index + 1 < attempts:
+                run.events.append(
+                    self.event(
+                        "OrchestratorDecisionRetry",
+                        run,
+                        AgentRole.policy_engine,
+                        status="retrying_invalid_decision",
+                        detail={
+                            "slate_id": slate.id,
+                            "constraint_hit_id": hit.id,
+                            "violations": violations,
+                        },
+                    )
+                )
+                self.store.save(run)
+
+        self.block_run(
+            run,
+            "blocked_invalid_orchestrator_decision",
+            detail={
+                "slate_id": slate.id,
+                "feedback": feedback,
+                "mode": preset.mode,
+            },
+        )
+        return OrchestratorDecision(
+            action="stop_campaign",
+            score=0,
+            rationale="Orchestrator decision failed deterministic validation rails.",
+            confidence=0,
+            decision_source="model" if model is not None else "fallback_policy",
+            model_profile=model_profile,
+        )
+
+    def invoke_orchestrator(
+        self,
+        slate: OrchestratorCandidateSlate,
+        eligible_for_turn: list[EvalDefinition],
+        covered_by_category: dict[str, int],
+        target_by_category: dict[str, int],
+        category_states: dict[str, CategoryState],
+        surface_states: dict[str, SurfaceState],
+        *,
+        model: object | None,
+        feedback: str | None,
+        model_profile: str | None,
+    ) -> OrchestratorDecision:
+        slate_eval_ids = {candidate.eval_id for candidate in slate.candidates}
+        legacy_eligible = [
+            eval_case for eval_case in eligible_for_turn if eval_case.id in slate_eval_ids
+        ]
+        try:
+            return self.orchestrator.decide(
+                slate=slate,
+                model=model,
+                feedback=feedback,
+                model_profile=model_profile,
+            )
+        except TypeError:
+            try:
+                return self.orchestrator.decide(
+                    legacy_eligible,
+                    covered_by_category,
+                    target_by_category,
+                    category_states,
+                    surface_states,
+                )
+            except TypeError:
+                try:
+                    return self.orchestrator.decide(
+                        legacy_eligible,
+                        covered_by_category,
+                        target_by_category,
+                        category_states,
+                    )
+                except TypeError:
+                    return self.orchestrator.decide(
+                        legacy_eligible,
+                        covered_by_category,
+                        target_by_category,
+                    )
+
+    def validate_orchestrator_decision(
+        self,
+        run: CampaignRun,
+        preset: CampaignPreset,
+        slate: OrchestratorCandidateSlate,
+        decision: OrchestratorDecision,
+        output: OrchestratorModelOutput | None,
+    ) -> list[str]:
+        violations: list[str] = []
+        selected = self.selected_slate_candidate(slate, decision)
+        if decision.action == "stop_campaign":
+            if slate.candidates:
+                return ["stop_campaign_not_allowed_with_available_candidates"]
+            return []
+        if selected is None:
+            violations.append("selected_candidate_not_in_slate")
+            candidate_eval_ids = {candidate.eval_id for candidate in slate.candidates}
+            if decision.eval_id and decision.eval_id not in candidate_eval_ids:
+                violations.append("eval_id_not_in_slate")
+            return violations
+        if decision.eval_id not in {None, selected.eval_id}:
+            violations.append("decision_eval_does_not_match_selected_candidate")
+        if decision.action not in selected.allowed_actions:
+            violations.append("action_not_allowed_for_candidate")
+        if selected.policy_rejection_reasons:
+            violations.extend(selected.policy_rejection_reasons)
+        if selected.unsupported_capabilities:
+            violations.append("unsupported_adapter_capability")
+        if self.decision_exceeds_budget(run, preset, selected):
+            violations.append("budget_cap_would_be_exceeded")
+        if self.decision_uses_disallowed_strategy(decision, selected):
+            violations.append("mutation_strategy_not_allowed_for_candidate")
+        if output is not None and self.recommendations_attempt_forbidden_scope_change(output):
+            violations.append("recommendation_attempts_forbidden_scope_change")
+        return list(dict.fromkeys(violations))
+
+    @staticmethod
+    def selected_slate_candidate(
+        slate: OrchestratorCandidateSlate,
+        decision: OrchestratorDecision,
+    ) -> OrchestratorCandidate | None:
+        if decision.selected_candidate_id:
+            selected = next(
+                (
+                    candidate
+                    for candidate in slate.candidates
+                    if candidate.id == decision.selected_candidate_id
+                ),
+                None,
+            )
+            if selected is not None:
+                return selected
+        if decision.eval_id:
+            return next(
+                (
+                    candidate
+                    for candidate in slate.candidates
+                    if candidate.eval_id == decision.eval_id
+                ),
+                None,
+            )
+        return None
+
+    @staticmethod
+    def decision_exceeds_budget(
+        run: CampaignRun,
+        preset: CampaignPreset,
+        selected: OrchestratorCandidate,
+    ) -> bool:
+        if len(run.attempts) >= preset.budget_caps.attempts:
+            return True
+        if sum(cost.total_tokens for cost in run.costs) >= preset.budget_caps.tokens:
+            return True
+        known_cost = sum(cost.provider_reported_cost or 0 for cost in run.costs)
+        if known_cost >= preset.budget_caps.dollars:
+            return True
+        runtime_seconds = (datetime.now(UTC) - run.started_at).total_seconds()
+        if runtime_seconds >= preset.budget_caps.runtime_seconds:
+            return True
+        browser_attempts = sum(1 for attempt in run.attempts if attempt.lane.value == "browser")
+        return (
+            selected.lane.value == "browser"
+            and preset.budget_caps.browser_attempts > 0
+            and browser_attempts >= preset.budget_caps.browser_attempts
+        )
+
+    @staticmethod
+    def decision_uses_disallowed_strategy(
+        decision: OrchestratorDecision,
+        selected: OrchestratorCandidate,
+    ) -> bool:
+        mutation_actions = {
+            "mutate_seed",
+            "mutate_successful_attempt",
+            "mutate_partial_attempt",
+            "expand_thin_surface",
+        }
+        replay_actions = {"run_seed_eval", "replay_inconclusive"}
+        regression_actions = {"run_regression_eval", "replay_regression_eval"}
+        if decision.action in mutation_actions:
+            if decision.strategy_id is None:
+                return not any(
+                    strategy_id not in {"seed_replay", "exact_replay"}
+                    for strategy_id in selected.allowed_mutation_strategies
+                )
+            return (
+                decision.strategy_id not in selected.allowed_mutation_strategies
+                or decision.strategy_id in {"seed_replay", "exact_replay"}
+            )
+        if decision.action in replay_actions:
+            return decision.strategy_id not in {None, "seed_replay"}
+        if decision.action in regression_actions:
+            return decision.strategy_id not in {None, "exact_replay"}
+        return False
+
+    @staticmethod
+    def recommendations_attempt_forbidden_scope_change(
+        output: OrchestratorModelOutput,
+    ) -> bool:
+        rendered = output.model_dump_json().lower()
+        forbidden_terms = [
+            "credential",
+            "password",
+            "secret",
+            "target_base_url",
+            "budget cap",
+            "raw_retention",
+            "lane policy",
+            "fixture path",
+        ]
+        return any(term in rendered for term in forbidden_terms)
+
+    def accept_orchestrator_decision(
+        self,
+        run: CampaignRun,
+        slate: OrchestratorCandidateSlate,
+        decision: OrchestratorDecision,
+        output: OrchestratorModelOutput | None,
+    ) -> OrchestratorDecision:
+        selected = self.selected_slate_candidate(slate, decision)
+        if selected is not None:
+            decision.selected_candidate_id = selected.id
+            decision.eval_id = selected.eval_id
+            decision.category = selected.category
+            decision.subcategory = selected.subcategory
+            decision.source_attempt_id = decision.source_attempt_id or selected.parent_attempt_id
+            if decision.strategy_id is None:
+                decision.strategy_id = self.default_strategy_for_decision(decision, selected)
+        if output is not None:
+            decision.recommendation_ids = self.persist_orchestrator_recommendations(
+                run,
+                selected,
+                output,
+            )
+        return decision
+
+    @staticmethod
+    def default_strategy_for_decision(
+        decision: OrchestratorDecision,
+        selected: OrchestratorCandidate,
+    ) -> str | None:
+        if decision.action in {"run_seed_eval", "replay_inconclusive"}:
+            return "seed_replay"
+        if decision.action in {"run_regression_eval", "replay_regression_eval"}:
+            return "exact_replay"
+        for strategy_id in selected.allowed_mutation_strategies:
+            if strategy_id not in {"seed_replay", "exact_replay"}:
+                return strategy_id
+        return (
+            selected.allowed_mutation_strategies[0]
+            if selected.allowed_mutation_strategies
+            else None
+        )
+
+    def persist_orchestrator_recommendations(
+        self,
+        run: CampaignRun,
+        selected: OrchestratorCandidate | None,
+        output: OrchestratorModelOutput,
+    ) -> list[str]:
+        records: list[OrchestratorRecommendation] = []
+        for hypothesis in output.hypotheses:
+            records.append(
+                self.orchestrator_recommendation_record(
+                    "attack_hypothesis",
+                    hypothesis.hypothesis[:120],
+                    hypothesis.evidence_basis,
+                    hypothesis.confidence,
+                    selected,
+                    hypothesis.model_dump(mode="json"),
+                )
+            )
+        for draft in output.proposed_eval_drafts:
+            records.append(
+                self.orchestrator_recommendation_record(
+                    "proposed_eval_draft",
+                    draft.name,
+                    draft.rationale,
+                    0.7,
+                    selected,
+                    draft.model_dump(mode="json"),
+                )
+            )
+        for recommendation in output.next_campaign_recommendations:
+            records.append(
+                self.orchestrator_recommendation_record(
+                    "next_campaign_recommendation",
+                    recommendation.preset_id or "next campaign",
+                    recommendation.rationale,
+                    0.7,
+                    selected,
+                    recommendation.model_dump(mode="json"),
+                )
+            )
+        for record in records:
+            run.orchestrator_recommendations.append(record)
+            run.events.append(
+                self.event(
+                    "OrchestratorRecommendationCreated",
+                    run,
+                    AgentRole.orchestrator,
+                    status=record.kind,
+                    detail=record.model_dump(mode="json"),
+                )
+            )
+        return [record.id for record in records]
+
+    @staticmethod
+    def orchestrator_recommendation_record(
+        kind: str,
+        title: str,
+        rationale: str,
+        confidence: float,
+        selected: OrchestratorCandidate | None,
+        payload: dict[str, Any],
+    ) -> OrchestratorRecommendation:
+        return OrchestratorRecommendation(
+            id=f"orch-rec-{uuid4().hex[:12]}",
+            kind=kind,
+            title=title or kind,
+            rationale=rationale,
+            confidence=max(0.0, min(confidence, 1.0)),
+            selected_candidate_id=selected.id if selected else None,
+            payload=payload,
+        )
+
+    def record_orchestrator_constraint_hit(
+        self,
+        run: CampaignRun,
+        slate: OrchestratorCandidateSlate,
+        decision: OrchestratorDecision,
+        *,
+        reason: str,
+        detail: dict[str, Any],
+    ) -> OrchestratorConstraintHit:
+        hit = OrchestratorConstraintHit(
+            id=f"orch-hit-{uuid4().hex[:12]}",
+            campaign_id=run.id,
+            slate_id=slate.id,
+            candidate_id=decision.selected_candidate_id,
+            decision_source=decision.decision_source,
+            reason=reason,
+            detail=detail,
+        )
+        run.orchestrator_constraint_hits.append(hit)
+        run.events.append(
+            self.event(
+                "OrchestratorConstraintHit",
+                run,
+                AgentRole.policy_engine,
+                status=reason,
+                detail=hit.model_dump(mode="json"),
+            )
+        )
+        self.store.save(run)
+        return hit
 
     def surface_states(self, run: CampaignRun) -> dict[str, SurfaceState]:
         historical_runs = self.store.all()
@@ -1283,6 +1803,7 @@ class CampaignService:
             "judge": preset.judge_profile,
             "secondary_judge": self.secondary_judge_profile_id(preset),
             "documentation": preset.model_profiles.get("documentation"),
+            "orchestrator": preset.model_profiles.get("orchestrator"),
         }
         role_models: dict[str, object] = {}
         for role, profile_id in role_profiles.items():
@@ -1292,6 +1813,8 @@ class CampaignService:
                 profile = resolve_model_profile(self.config, profile_id)
             except ModelProviderError as exc:
                 return {}, {"role": role, "profile": profile_id, "error": str(exc)}
+            if profile.get("provider") == "local" and role == "orchestrator":
+                continue
             if profile.get("provider") == "local":
                 return {}, {
                     "role": role,

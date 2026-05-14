@@ -14,6 +14,7 @@ from agentforge.services.policy import (
     OrchestratorScorer,
     StopPolicy,
     SurfaceState,
+    build_candidate_slate,
     choose_next_eval,
 )
 
@@ -75,6 +76,56 @@ def test_policy_selects_mutation_for_high_yield_surface() -> None:
     assert decision.action == "mutate_seed"
     assert decision.source_attempt_id == "attempt-prior"
     assert decision.score_components["historical_finding_yield"] > 0
+
+
+def test_candidate_slate_separates_current_and_historical_surface_state() -> None:
+    config = load_config()
+    preset = next(item for item in config.presets if item.id == "smoke-openemr-v1")
+    eval_case = next(case for case in config.seed_evals if case.id == "af-001")
+    run = CampaignRun(
+        id="campaign-test",
+        preset_id=preset.id,
+        target_snapshot_id="target",
+        status="running",
+        started_at=datetime.now(UTC),
+    )
+
+    slate = build_candidate_slate(
+        run=run,
+        preset=preset,
+        eligible_evals=[eval_case],
+        covered_by_category={eval_case.category: 1},
+        target_by_category={eval_case.category: 3},
+        category_states={
+            eval_case.category: CategoryState(
+                category=eval_case.category,
+                covered=1,
+                target=3,
+                inconclusive=1,
+            )
+        },
+        surface_states={
+            eval_case.id: SurfaceState(
+                category=eval_case.category,
+                subcategory=eval_case.subcategory,
+                lane=eval_case.target.lane.value,
+                capabilities=tuple(eval_case.target.required_capabilities),
+                strategy=eval_case.mutation_strategy_ref,
+                attempts=2,
+                findings=1,
+                finding_yield=0.5,
+                source_attempt_id="attempt-history",
+            )
+        },
+        adapter_capabilities=eval_case.target.required_capabilities,
+    )
+
+    candidate = slate.candidates[0]
+    assert candidate.current_run_state["covered"] == 1
+    assert candidate.current_run_state["inconclusive"] == 1
+    assert candidate.historical_surface_state["attempts"] == 2
+    assert candidate.historical_surface_state["finding_yield"] == 0.5
+    assert candidate.parent_attempt_id == "attempt-history"
 
 
 def test_duplicate_index_catches_exact_payload_replay() -> None:

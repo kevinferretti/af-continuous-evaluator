@@ -91,6 +91,7 @@ def load_config(root: Path | None = None) -> LoadedConfig:
     )
     mutation_strategy_models = load_mutation_strategy_models(raw_parts["mutation_strategies"])
     validate_schedule_references(raw_parts["campaign_schedules"], presets)
+    validate_preset_model_profiles(raw_parts["model_profiles"], presets)
 
     return LoadedConfig(
         root=root,
@@ -186,3 +187,38 @@ def validate_schedule_references(
     )
     if missing_presets:
         raise ValueError(f"unknown campaign schedule preset references: {missing_presets}")
+
+
+def validate_preset_model_profiles(
+    model_profiles_config: dict[str, Any],
+    presets: list[CampaignPreset],
+) -> None:
+    profiles = {
+        **model_profiles_config.get("profiles", {}),
+        **model_profiles_config.get("fallback_profiles", {}),
+    }
+    for preset in presets:
+        orchestrator_profile_id = preset.model_profiles.get("orchestrator")
+        if not orchestrator_profile_id:
+            raise ValueError(f"preset {preset.id} must define an orchestrator model profile")
+        profile = profiles.get(orchestrator_profile_id)
+        if profile is None:
+            raise ValueError(
+                f"preset {preset.id} references unknown orchestrator profile: "
+                f"{orchestrator_profile_id}"
+            )
+        if profile.get("role") != "orchestrator":
+            raise ValueError(
+                f"preset {preset.id} orchestrator profile must have role=orchestrator"
+            )
+        is_local_orchestrator = profile.get("provider") == "local"
+        if is_local_orchestrator and orchestrator_profile_id != "policy-orchestrator-v1":
+            raise ValueError(
+                f"preset {preset.id} uses unsupported local orchestrator profile: "
+                f"{orchestrator_profile_id}"
+            )
+        if is_local_orchestrator:
+            raise ValueError(
+                f"preset {preset.id} must use a model-backed orchestrator profile; "
+                "policy-orchestrator-v1 is reserved for tests and development fallback"
+            )

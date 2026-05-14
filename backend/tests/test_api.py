@@ -43,6 +43,15 @@ def test_api_operator_console_and_campaign_start(monkeypatch, tmp_path) -> None:
 
     assert latest["attempts"]
     assert latest["findings"]
+    decisions = [
+        event for event in latest["events"] if event["message_type"] == "OrchestratorDecision"
+    ]
+    assert decisions
+    assert decisions[-1]["detail"]["decision_source"] == "model"
+    assert decisions[-1]["detail"]["selected_candidate_id"]
+    assert "confidence" in decisions[-1]["detail"]
+    assert "orchestrator_recommendations" in latest
+    assert "orchestrator_constraint_hits" in latest
     artifact = latest["attempts"][0]["artifact_records"][0]
     artifact_export = client.get(f"/api/artifacts/{artifact['id']}", headers=headers)
     assert artifact_export.status_code == 200

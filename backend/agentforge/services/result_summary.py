@@ -91,9 +91,33 @@ def sanitized_summary(
                 "score_components": event.detail.get("score_components", {}),
                 "historical_rationale": event.detail.get("historical_rationale"),
                 "rationale": event.detail.get("rationale"),
+                "confidence": event.detail.get("confidence"),
+                "decision_source": event.detail.get("decision_source"),
+                "selected_candidate_id": event.detail.get("selected_candidate_id"),
+                "model_profile": event.detail.get("model_profile"),
+                "recommendation_ids": event.detail.get("recommendation_ids", []),
+                "constraint_hit_ids": event.detail.get("constraint_hit_ids", []),
             }
             for event in run.events
             if event.message_type == "OrchestratorDecision"
+        ],
+        "orchestrator_slates": [
+            {
+                "slate_id": event.detail.get("slate_id"),
+                "candidate_count": event.detail.get("candidate_count"),
+                "rejected_candidate_count": event.detail.get("rejected_candidate_count"),
+                "top_candidates": event.detail.get("top_candidates", []),
+                "current_budget_state": event.detail.get("current_budget_state", {}),
+            }
+            for event in run.events
+            if event.message_type == "OrchestratorCandidateSlateBuilt"
+        ],
+        "orchestrator_recommendations": [
+            recommendation.model_dump(mode="json")
+            for recommendation in run.orchestrator_recommendations
+        ],
+        "orchestrator_constraint_hits": [
+            hit.model_dump(mode="json") for hit in run.orchestrator_constraint_hits
         ],
         "candidates": [
             {

@@ -474,6 +474,20 @@ function eventErrorDetail(event: CampaignEvent) {
   return error ?? errorType;
 }
 
+function detailNumber(event: CampaignEvent, key: string) {
+  const value = event.detail[key];
+  return typeof value === "number" ? value : null;
+}
+
+function detailRecords(event: CampaignEvent, key: string) {
+  const value = event.detail[key];
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+}
+
+function confidenceLabel(value: unknown) {
+  return typeof value === "number" ? `${Math.round(value * 100)}%` : "n/a";
+}
+
 function artifactDownloadName(artifact: ArtifactRecord) {
   return artifact.logical_path.split(/[\\/]/).pop() || `${artifact.id}.json`;
 }
@@ -554,6 +568,13 @@ function RunDetailScreen({
 
   const latestTraceIds = [...new Set(run.events.flatMap((event) => event.trace_ids))];
   const artifactRecords = run.attempts.flatMap((attempt) => attempt.artifact_records);
+  const latestSlate = [...run.events]
+    .reverse()
+    .find((event) => event.message_type === "OrchestratorCandidateSlateBuilt");
+  const latestDecision = [...run.events]
+    .reverse()
+    .find((event) => event.message_type === "OrchestratorDecision");
+  const retryEvents = run.events.filter((event) => event.message_type === "OrchestratorDecisionRetry");
   const costsByAttempt = new Map(
     run.attempts.map((attempt) => [
       attempt.attempt_id,
@@ -654,6 +675,89 @@ function RunDetailScreen({
           <div>
             <strong>Env vars used</strong>
             <span>{run.env_var_names_used.join(", ") || "none recorded"}</span>
+          </div>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="section-heading">
+          <h2>Orchestrator</h2>
+          <span>{detailString(latestDecision ?? ({ detail: {} } as CampaignEvent), "decision_source") ?? "pending"}</span>
+        </div>
+        <div className="evidence-list">
+          <div>
+            <strong>Slate</strong>
+            <span>
+              {latestSlate
+                ? `${detailNumber(latestSlate, "candidate_count") ?? 0} candidates · ${
+                    detailNumber(latestSlate, "rejected_candidate_count") ?? 0
+                  } rejected`
+                : "none recorded"}
+            </span>
+          </div>
+          <div>
+            <strong>Top choices</strong>
+            <span>
+              {latestSlate
+                ? detailRecords(latestSlate, "top_candidates")
+                    .slice(0, 3)
+                    .map((candidate) =>
+                      [
+                        candidate.eval_id,
+                        candidate.score,
+                        Array.isArray(candidate.allowed_actions)
+                          ? candidate.allowed_actions.join("/")
+                          : null
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    )
+                    .join("; ") || "none"
+                : "none recorded"}
+            </span>
+          </div>
+          <div>
+            <strong>Decision</strong>
+            <span>
+              {latestDecision
+                ? [
+                    latestDecision.status,
+                    detailString(latestDecision, "eval_id"),
+                    detailString(latestDecision, "selected_candidate_id")
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : "none recorded"}
+            </span>
+          </div>
+          <div>
+            <strong>Confidence</strong>
+            <span>{latestDecision ? confidenceLabel(latestDecision.detail.confidence) : "n/a"}</span>
+          </div>
+          <div>
+            <strong>Rationale</strong>
+            <span>{latestDecision ? detailString(latestDecision, "rationale") ?? "not recorded" : "none recorded"}</span>
+          </div>
+          <div>
+            <strong>Retries</strong>
+            <span>{retryEvents.length ? retryEvents.map((event) => event.status).join(", ") : "none recorded"}</span>
+          </div>
+          <div>
+            <strong>Constraint hits</strong>
+            <span>
+              {run.orchestrator_constraint_hits.length
+                ? run.orchestrator_constraint_hits.map((hit) => hit.reason).join(", ")
+                : "none recorded"}
+            </span>
+          </div>
+          <div>
+            <strong>Recommendations</strong>
+            <span>
+              {run.orchestrator_recommendations.length
+                ? run.orchestrator_recommendations
+                    .map((recommendation) => `${recommendation.kind}: ${recommendation.title}`)
+                    .join("; ")
+                : "none recorded"}
+            </span>
           </div>
         </div>
       </section>
