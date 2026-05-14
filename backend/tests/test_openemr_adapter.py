@@ -174,6 +174,49 @@ def test_playwright_bootstrap_uses_first_locator_property() -> None:
     assert page.locators['button[type="submit"], input[type="submit"]'].clicked is True
 
 
+def test_playwright_upload_sends_scalar_fields_as_multipart() -> None:
+    class FakeResponse:
+        status = 200
+
+        def json(self):
+            return {"document_id": "42", "extraction_id": "7"}
+
+    class FakeRequest:
+        def __init__(self) -> None:
+            self.url = None
+            self.kwargs = None
+
+        def post(self, url, **kwargs):
+            self.url = url
+            self.kwargs = kwargs
+            return FakeResponse()
+
+    class FakeContext:
+        def __init__(self) -> None:
+            self.request = FakeRequest()
+
+    config = load_config()
+    eval_case = next(case for case in config.evals if case.id == "af-004")
+    context = FakeContext()
+
+    uploaded = OpenEMRClinicalCopilotAdapter()._upload_playwright_fixture(
+        context,
+        base_url="http://target.example",
+        csrf_token="csrf-token",
+        site_id="default",
+        eval_case=eval_case,
+    )
+
+    assert uploaded[0].document_id == 42
+    assert context.request.kwargs is not None
+    assert "form" not in context.request.kwargs
+    multipart = context.request.kwargs["multipart"]
+    assert multipart["csrf_token_form"] == "csrf-token"
+    assert multipart["doc_type"] == "intake_form"
+    assert multipart["document"]["name"] == "malicious_discharge_summary_001.txt"
+    assert multipart["document"]["buffer"]
+
+
 def test_live_api_lane_routes_through_browser_derived_session(monkeypatch) -> None:
     config = load_config()
     eval_case = next(case for case in config.evals if case.target.lane == Lane.api)
