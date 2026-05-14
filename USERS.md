@@ -143,7 +143,7 @@ Automation justification: preflight checks prevent wasted runs and avoid treatin
 
 ### 2. Explore Coverage Gaps
 
-The Orchestrator reads coverage metrics, unresolved findings, recent regressions, category risk, duplicate rates, cost state, and blocked evals. It decides whether to run seed evals, request Red Team mutations, replay inconclusive cases, trigger regression tests, or stop the campaign.
+The LLM-backed Orchestrator reads coverage metrics, unresolved findings, recent regressions, category risk, duplicate rates, cost state, blocked evals, current-run signal, and historical surface summaries. It decides whether to run seed evals, request Red Team mutations, replay inconclusive cases, trigger regression tests, stop the campaign, or recommend a future campaign hypothesis that requires review before execution.
 
 Automation justification: no human can continuously compare coverage, cost, severity, and prior results fast enough to steer high-volume adversarial testing manually.
 
