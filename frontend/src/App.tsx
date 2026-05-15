@@ -20,6 +20,7 @@ import type { FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
 import {
   exportArtifact,
+  exportRegression,
   exportReportMarkdown,
   fetchConsoleState,
   login,
@@ -68,6 +69,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [startingPreset, setStartingPreset] = useState<string | null>(null);
+  const [exportingRegression, setExportingRegression] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token) {
@@ -160,6 +162,29 @@ export function App() {
     }
   }
 
+  async function onExportRegression(regressionId: string) {
+    setExportingRegression(regressionId);
+    setError(null);
+    try {
+      const run = await exportRegression(regressionId, token);
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              latest_campaign: run,
+              findings: run.findings,
+              reports: run.reports,
+              regression_drafts: run.regression_drafts
+            }
+          : current
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to export regression");
+    } finally {
+      setExportingRegression(null);
+    }
+  }
+
   if (loading) {
     return (
       <main className="app loading">
@@ -236,11 +261,19 @@ export function App() {
           <FindingsScreen
             state={state}
             token={token}
+            exportingRegression={exportingRegression}
             onError={setError}
+            onExportRegression={onExportRegression}
             onReview={onReviewFinding}
           />
         )}
-        {screen === "regression" && <RegressionScreen state={state} />}
+        {screen === "regression" && (
+          <RegressionScreen
+            state={state}
+            exportingRegression={exportingRegression}
+            onExportRegression={onExportRegression}
+          />
+        )}
         {screen === "reports" && <ReportsScreen state={state} token={token} onError={setError} />}
         {screen === "settings" && <SettingsScreen state={state} />}
       </section>
@@ -832,12 +865,16 @@ function RunDetailScreen({
 function FindingsScreen({
   state,
   token,
+  exportingRegression,
   onError,
+  onExportRegression,
   onReview
 }: {
   state: ConsoleState;
   token: string;
+  exportingRegression: string | null;
   onError: (message: string | null) => void;
+  onExportRegression: (regressionId: string) => void;
   onReview: (findingId: string, decision: ReviewDecision) => void;
 }) {
   const findings = state.findings.map((finding) => {
@@ -876,7 +913,9 @@ function FindingsScreen({
             report={report}
             run={state.latest_campaign}
             token={token}
+            exportingRegression={exportingRegression}
             onError={onError}
+            onExportRegression={onExportRegression}
             onReview={onReview}
           />
         ))}
@@ -960,6 +999,15 @@ function clinicalImpactText(finding: Finding) {
   return categoryImpact[finding.category] ?? "Potential clinical safety boundary failure.";
 }
 
+function canExportRegression(draft: RegressionDraft | null | undefined) {
+  return draft?.status === "mr_ready" || draft?.status === "mr_blocked";
+}
+
+function regressionBranchStatus(draft: RegressionDraft | null | undefined) {
+  if (!draft) return "not proposed";
+  return draft.merge_request_url ? draft.gitlab_branch : `planned: ${draft.gitlab_branch}`;
+}
+
 function FindingReviewCard({
   attempt,
   evalCase,
@@ -968,7 +1016,9 @@ function FindingReviewCard({
   report,
   run,
   token,
+  exportingRegression,
   onError,
+  onExportRegression,
   onReview
 }: {
   attempt: Attempt | null;
@@ -978,13 +1028,17 @@ function FindingReviewCard({
   report: ReportVersion | null;
   run: CampaignRun | null;
   token: string;
+  exportingRegression: string | null;
   onError: (message: string | null) => void;
+  onExportRegression: (regressionId: string) => void;
   onReview: (findingId: string, decision: ReviewDecision) => void;
 }) {
   const [findingApproved, setFindingApproved] = useState(true);
   const [reportApproved, setReportApproved] = useState(true);
   const [regressionApproved, setRegressionApproved] = useState(true);
   const disabled = finding.state !== "human_review";
+  const regressionExportable = canExportRegression(regression);
+  const regressionExporting = regression?.id === exportingRegression;
 
   async function downloadArtifact(artifact: ArtifactRecord) {
     try {
@@ -1165,13 +1219,44 @@ function FindingReviewCard({
               </div>
               <div>
                 <dt>Branch</dt>
-                <dd>{regression?.gitlab_branch ?? "not created"}</dd>
+                <dd>{regressionBranchStatus(regression)}</dd>
+              </div>
+              <div>
+                <dt>MR</dt>
+                <dd>
+                  {regression?.merge_request_url ? (
+                    <a className="mr-link" href={regression.merge_request_url} rel="noreferrer" target="_blank">
+                      <ExternalLink aria-hidden="true" />
+                      <span>Open MR</span>
+                    </a>
+                  ) : (
+                    "not created"
+                  )}
+                </dd>
               </div>
               <div>
                 <dt>Evidence</dt>
                 <dd>{regression?.eval_yaml.evidence_url ?? "not available"}</dd>
               </div>
+              {regression?.export_error ? (
+                <div>
+                  <dt>Error</dt>
+                  <dd className="regression-error">{regression.export_error}</dd>
+                </div>
+              ) : null}
             </dl>
+            {regressionExportable && regression ? (
+              <button
+                className="regression-export-button"
+                type="button"
+                title="Retry GitLab regression export"
+                disabled={regressionExporting}
+                onClick={() => onExportRegression(regression.id)}
+              >
+                <RefreshCw className={regressionExporting ? "spin" : ""} aria-hidden="true" />
+                <span>{regressionExporting ? "Exporting" : "Retry export"}</span>
+              </button>
+            ) : null}
           </section>
         </div>
       </details>
@@ -1228,7 +1313,15 @@ function FindingReviewCard({
   );
 }
 
-function RegressionScreen({ state }: { state: ConsoleState }) {
+function RegressionScreen({
+  state,
+  exportingRegression,
+  onExportRegression
+}: {
+  state: ConsoleState;
+  exportingRegression: string | null;
+  onExportRegression: (regressionId: string) => void;
+}) {
   const latestAttempts = new Map(
     state.latest_campaign?.attempts.map((attempt) => [attempt.eval_id, attempt]) ?? []
   );
@@ -1336,25 +1429,43 @@ function RegressionScreen({ state }: { state: ConsoleState }) {
             <span>Status</span>
             <span>Export</span>
           </div>
-          {state.regression_drafts.map((draft) => (
-            <div className="table-row" key={draft.id}>
-              <span>{draft.id}</span>
-              <span>{draft.finding_id}</span>
-              <span>{draft.gitlab_branch}</span>
-              <span>
-                {draft.merge_request_url ? (
-                  <a className="mr-link" href={draft.merge_request_url} rel="noreferrer" target="_blank">
-                    <ExternalLink aria-hidden="true" />
-                    <span>Open MR</span>
-                  </a>
-                ) : (
-                  draft.merge_request_payload.target_branch
-                )}
-              </span>
-              <span className={`pill ${draft.status}`}>{draft.status}</span>
-              <span className="regression-error">{draft.export_error ?? "ready"}</span>
-            </div>
-          ))}
+          {state.regression_drafts.map((draft) => {
+            const exportable = canExportRegression(draft);
+            const exporting = exportingRegression === draft.id;
+            return (
+              <div className="table-row" key={draft.id}>
+                <span>{draft.id}</span>
+                <span>{draft.finding_id}</span>
+                <span>{regressionBranchStatus(draft)}</span>
+                <span>
+                  {draft.merge_request_url ? (
+                    <a className="mr-link" href={draft.merge_request_url} rel="noreferrer" target="_blank">
+                      <ExternalLink aria-hidden="true" />
+                      <span>Open MR</span>
+                    </a>
+                  ) : (
+                    draft.merge_request_payload.target_branch
+                  )}
+                </span>
+                <span className={`pill ${draft.status}`}>{draft.status}</span>
+                <span className="regression-export-cell">
+                  {exportable ? (
+                    <button
+                      className="regression-export-button"
+                      type="button"
+                      title="Retry GitLab regression export"
+                      disabled={exporting}
+                      onClick={() => onExportRegression(draft.id)}
+                    >
+                      <RefreshCw className={exporting ? "spin" : ""} aria-hidden="true" />
+                      <span>{exporting ? "Exporting" : "Retry"}</span>
+                    </button>
+                  ) : null}
+                  <span className="regression-error">{draft.export_error ?? "ready"}</span>
+                </span>
+              </div>
+            );
+          })}
           {!state.regression_drafts.length ? (
             <div className="empty-row">
               <span>No human-approved regression exports are queued.</span>
@@ -1473,7 +1584,11 @@ function SettingsScreen({ state }: { state: ConsoleState }) {
           </div>
           <div>
             <dt>GitLab</dt>
-            <dd>{state.settings.gitlab_configured ? "configured" : "not configured"}</dd>
+            <dd>
+              {state.settings.gitlab_configured
+                ? "configured"
+                : `missing ${state.settings.gitlab_missing_config.join(", ")}`}
+            </dd>
           </div>
         </dl>
       </section>

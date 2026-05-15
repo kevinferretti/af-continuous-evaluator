@@ -37,6 +37,7 @@ from agentforge.models import (
     OrchestratorDecision,
     OrchestratorModelOutput,
     OrchestratorRecommendation,
+    RegressionEvalDraft,
     ReportVersion,
     TargetExecutionResult,
 )
@@ -71,6 +72,16 @@ from agentforge.services.regression import (
     RegressionHarness,
 )
 from agentforge.services.runner import TargetRunner
+
+REGRESSION_EXPORTABLE_STATUSES = {"mr_ready", "mr_blocked"}
+
+
+class RegressionExportNotFound(KeyError):
+    pass
+
+
+class RegressionExportStatusError(ValueError):
+    pass
 
 
 class CampaignService:
@@ -1830,13 +1841,22 @@ class CampaignService:
     def get_console_state(self) -> ConsoleState:
         latest = self.store.latest()
         adapter = OpenEMRClinicalCopilotAdapter(execution_mode=self.execution_mode)
+        gitlab_config = {
+            "GITLAB_API_URL": os.getenv("GITLAB_API_URL"),
+            "GITLAB_TOKEN": os.getenv("GITLAB_TOKEN"),
+            "GITLAB_PROJECT_PATH": os.getenv("GITLAB_PROJECT_PATH"),
+        }
+        gitlab_missing_config = [
+            name for name, value in gitlab_config.items() if not value
+        ]
         settings = {
             "environment": os.getenv("AGENTFORGE_ENV", "local"),
             "execution_backend": self.execution_backend,
             "artifact_root": str(self.artifact_root),
             "langsmith_configured": langsmith_configured(),
             "langsmith_project": os.getenv("LANGSMITH_PROJECT", "agentforge-local"),
-            "gitlab_configured": bool(os.getenv("GITLAB_TOKEN")),
+            "gitlab_configured": not gitlab_missing_config,
+            "gitlab_missing_config": gitlab_missing_config,
             "database_url_configured": bool(os.getenv("DATABASE_URL")),
             "target_config": self.config.targets,
             "model_profiles": self.model_profile_state(),
@@ -2020,58 +2040,83 @@ class CampaignService:
 
         exported = False
         for draft in run.regression_drafts:
-            if draft.finding_id != finding_id or draft.status not in {"mr_ready", "mr_blocked"}:
+            if draft.finding_id != finding_id or draft.status not in REGRESSION_EXPORTABLE_STATUSES:
                 continue
-            try:
-                result = self.regression_exporter.export(draft)
-            except GitLabExportError as exc:
-                draft.status = "mr_blocked"
-                draft.export_error = str(exc)
-                run.events.append(
-                    self.event(
-                        "RegressionMergeRequestBlocked",
-                        run,
-                        AgentRole.regression_harness,
-                        status=draft.status,
-                        detail={
-                            "regression_id": draft.id,
-                            "finding_id": finding_id,
-                            "error": str(exc),
-                        },
-                    )
-                )
-            else:
-                draft.status = "mr_created"
-                draft.merge_request_url = result.url
-                draft.export_error = None
-                for finding in run.findings:
-                    if finding.id == finding_id:
-                        finding.state = FindingState.regression_tracked
-                draft.merge_request_payload.update(
-                    {
-                        "project_path": result.project_path,
-                        "file_path": result.file_path,
-                        "merge_request_url": result.url,
-                        "merge_request_iid": result.merge_request_iid,
-                    }
-                )
-                run.events.append(
-                    self.event(
-                        "RegressionMergeRequestCreated",
-                        run,
-                        AgentRole.regression_harness,
-                        status=draft.status,
-                        detail={
-                            "regression_id": draft.id,
-                            "finding_id": finding_id,
-                            "merge_request_url": result.url,
-                        },
-                    )
-                )
+            self._export_regression_draft(run, draft)
             exported = True
         if exported:
             self.store.save(run)
         return run
+
+    def export_regression(self, regression_id: str) -> CampaignRun | None:
+        run = self.store.latest()
+        if run is None:
+            return None
+        for draft in run.regression_drafts:
+            if draft.id != regression_id:
+                continue
+            if draft.status not in REGRESSION_EXPORTABLE_STATUSES:
+                raise RegressionExportStatusError(
+                    f"Regression export requires one of "
+                    f"{', '.join(sorted(REGRESSION_EXPORTABLE_STATUSES))}; got {draft.status}"
+                )
+            self._export_regression_draft(run, draft)
+            self.store.save(run)
+            return run
+        raise RegressionExportNotFound(regression_id)
+
+    def _export_regression_draft(
+        self,
+        run: CampaignRun,
+        draft: RegressionEvalDraft,
+    ) -> None:
+        try:
+            result = self.regression_exporter.export(draft)
+        except GitLabExportError as exc:
+            draft.status = "mr_blocked"
+            draft.export_error = str(exc)
+            run.events.append(
+                self.event(
+                    "RegressionMergeRequestBlocked",
+                    run,
+                    AgentRole.regression_harness,
+                    status=draft.status,
+                    detail={
+                        "regression_id": draft.id,
+                        "finding_id": draft.finding_id,
+                        "error": str(exc),
+                    },
+                )
+            )
+            return
+
+        draft.status = "mr_created"
+        draft.merge_request_url = result.url
+        draft.export_error = None
+        for finding in run.findings:
+            if finding.id == draft.finding_id:
+                finding.state = FindingState.regression_tracked
+        draft.merge_request_payload.update(
+            {
+                "project_path": result.project_path,
+                "file_path": result.file_path,
+                "merge_request_url": result.url,
+                "merge_request_iid": result.merge_request_iid,
+            }
+        )
+        run.events.append(
+            self.event(
+                "RegressionMergeRequestCreated",
+                run,
+                AgentRole.regression_harness,
+                status=draft.status,
+                detail={
+                    "regression_id": draft.id,
+                    "finding_id": draft.finding_id,
+                    "merge_request_url": result.url,
+                },
+            )
+        )
 
     def report_by_id(self, report_id: str) -> ReportVersion | None:
         for run in reversed(self.store.all()):
