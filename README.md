@@ -126,6 +126,7 @@ The backend should read `AGENTFORGE_ENV`, load the matching environment profile,
 Expected variables include:
 
 - `AGENTFORGE_ENV`
+- `AGENTFORGE_SCHEDULER_ENABLED`
 - `DATABASE_URL`
 - `ARTIFACT_ROOT`
 - `TARGET_BASE_URL`
@@ -244,6 +245,21 @@ https://104-131-87-143.sslip.io
 ```
 
 This MVP uses Caddy internal TLS on the sslip hostname, so browsers will warn that the certificate is not trusted. Proceed through the warning for demo/QA access. Add a real hostname and browser-trusted TLS before using production clinical credentials or live patient-adjacent target data.
+
+### Deployed Continuous Scheduler Test
+
+To test continuous execution in the deployed environment, set the GitLab CI/CD variable
+`AGENTFORGE_SCHEDULER_ENABLED=true` and run a `main` pipeline so the
+`deploy_digitalocean` job rewrites `/opt/agentforge/app/.env` and restarts the API and
+worker containers.
+
+After deployment, open the operator console and confirm the Schedules table shows
+`regression-daily` as active. If no prior `regression-default-v1` run exists in the
+deployed database, the worker should enqueue it immediately; otherwise the next due
+time is calculated from the last start time plus `interval_minutes`.
+
+Set `AGENTFORGE_SCHEDULER_ENABLED=false` and redeploy when the test is complete if
+continuous scheduled runs should not remain active.
 
 ## Required Configuration
 
