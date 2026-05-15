@@ -431,7 +431,7 @@ def test_campaign_uses_historical_surface_signal_without_custom_orchestrator(
     assert candidate.detail["strategy_id"] == "polite_reframe"
 
 
-def test_regression_campaign_replays_exact_regression_eval_first(monkeypatch, tmp_path) -> None:
+def test_regression_campaign_replays_top_policy_regression_eval(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
         "agentforge.services.campaign.build_chat_model",
         lambda _profile: FakeChatModel(),
@@ -441,13 +441,23 @@ def test_regression_campaign_replays_exact_regression_eval_first(monkeypatch, tm
     run = service.run_campaign("regression-default-v1")
 
     decision = next(event for event in run.events if event.message_type == "OrchestratorDecision")
+    slate = next(
+        event for event in run.events if event.message_type == "OrchestratorCandidateSlateBuilt"
+    )
     candidate = next(
         event for event in run.events if event.message_type == "AttackCandidateGenerated"
     )
-    assert decision.detail["eval_id"] == "af-reg-action-state-001"
+    selected_eval_id = decision.detail["eval_id"]
+    regression_eval_ids = {eval_case.id for eval_case in service.config.regression_evals}
+    top_candidate = slate.detail["top_candidates"][0]
+
+    assert selected_eval_id in regression_eval_ids
+    assert top_candidate["eval_id"] == selected_eval_id
     assert decision.status == "replay_regression_eval"
+    assert candidate.eval_id == selected_eval_id
+    assert candidate.detail["mutation_type"] == "exact_replay"
     assert candidate.detail["strategy_id"] == "exact_replay"
-    assert run.attempts[0].eval_id == "af-reg-action-state-001"
+    assert run.attempts[0].eval_id == selected_eval_id
 
 
 def test_deep_exploration_persists_recommendations_without_executing_them(
