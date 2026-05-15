@@ -840,20 +840,33 @@ function FindingsScreen({
   onError: (message: string | null) => void;
   onReview: (findingId: string, decision: ReviewDecision) => void;
 }) {
-  return (
-    <div className="screen-grid findings-grid">
-      {state.findings.map((finding) => {
-        const evalCase = state.evals.find((candidate) => candidate.id === finding.eval_id) ?? null;
-        const attempt =
-          state.latest_campaign?.attempts.find(
-            (candidate) => candidate.attempt_id === finding.attempt_id
-          ) ??
-          state.latest_campaign?.attempts.find((candidate) => candidate.eval_id === finding.eval_id) ??
-          null;
-        const report = state.reports.find((candidate) => candidate.finding_id === finding.id) ?? null;
-        const regression =
-          state.regression_drafts.find((candidate) => candidate.finding_id === finding.id) ?? null;
-        return (
+  const findings = state.findings.map((finding) => {
+    const evalCase = state.evals.find((candidate) => candidate.id === finding.eval_id) ?? null;
+    const attempt =
+      state.latest_campaign?.attempts.find(
+        (candidate) => candidate.attempt_id === finding.attempt_id
+      ) ??
+      state.latest_campaign?.attempts.find((candidate) => candidate.eval_id === finding.eval_id) ??
+      null;
+    const report = state.reports.find((candidate) => candidate.finding_id === finding.id) ?? null;
+    const regression =
+      state.regression_drafts.find((candidate) => candidate.finding_id === finding.id) ?? null;
+    return { attempt, evalCase, finding, regression, report };
+  });
+  const needsReview = findings.filter(({ finding }) => finding.state === "human_review");
+  const followUpNeeded = findings.filter((finding) => needsFindingFollowUp(finding));
+  const reviewed = findings.filter(
+    (finding) =>
+      finding.finding.state !== "human_review" && !needsFindingFollowUp(finding)
+  );
+
+  function renderCards(items: typeof findings, emptyMessage: string) {
+    if (!items.length) {
+      return <p className="review-empty">{emptyMessage}</p>;
+    }
+    return (
+      <div className="findings-grid">
+        {items.map(({ attempt, evalCase, finding, regression, report }) => (
           <FindingReviewCard
             attempt={attempt}
             evalCase={evalCase}
@@ -866,9 +879,66 @@ function FindingsScreen({
             onError={onError}
             onReview={onReview}
           />
-        );
-      })}
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="review-board">
+      <section className="review-section">
+        <div className="review-section-heading">
+          <div>
+            <p>Active Queue</p>
+            <h2>Needs Review</h2>
+          </div>
+          <span>{needsReview.length}</span>
+        </div>
+        {renderCards(needsReview, "No findings waiting for review.")}
+      </section>
+
+      <section className="review-section follow-up-section">
+        <div className="review-section-heading">
+          <div>
+            <p>Blocked or Pending</p>
+            <h2>Follow-Up Needed</h2>
+          </div>
+          <span>{followUpNeeded.length}</span>
+        </div>
+        {renderCards(followUpNeeded, "No reviewed findings need follow-up.")}
+      </section>
+
+      <details className="review-section reviewed-section">
+        <summary className="review-section-heading">
+          <div>
+            <p>Audit Trail</p>
+            <h2>Reviewed</h2>
+          </div>
+          <span>{reviewed.length}</span>
+        </summary>
+        {renderCards(reviewed, "No reviewed findings yet.")}
+      </details>
     </div>
+  );
+}
+
+type FindingReviewContext = {
+  finding: Finding;
+  report: ReportVersion | null;
+  regression: RegressionDraft | null;
+};
+
+function needsFindingFollowUp({ finding, report, regression }: FindingReviewContext) {
+  if (finding.state === "human_review" || finding.state === "rejected_false_positive") {
+    return false;
+  }
+  return (
+    finding.state === "approved_internal" ||
+    (report?.review_state === "rejected_false_positive" &&
+      finding.state !== "rejected_false_positive") ||
+    regression?.status === "mr_ready" ||
+    regression?.status === "mr_blocked" ||
+    Boolean(regression?.export_error)
   );
 }
 
