@@ -7,6 +7,11 @@
 - Prove changes with reviews, tests, and verification artifacts such as PNG screenshots when the situation calls for them.
 - Match existing project patterns before creating new ones.
 
+## Project References
+
+- Project requirements are in `Week 3 - AgentForge - Adversarial AI Security Platform.md`.
+- The architecture reference is `ARCHITECTURE.md`.
+
 ## Repo Workflow
 
 - The default branch is `main`, and it should be treated as protected.
