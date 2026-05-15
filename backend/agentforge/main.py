@@ -170,13 +170,12 @@ def export_report_markdown(report_id: str):
     report = get_service().report_by_id(report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found")
-    if report.review_state != "approved_internal":
-        raise HTTPException(status_code=409, detail="Report is not approved for export")
+    filename = f"{report.id}-{report.review_state}.md"
     return Response(
         content=report.markdown,
         media_type="text/markdown",
         headers={
-            "Content-Disposition": f'attachment; filename="{report.id}.md"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
         },
     )
 

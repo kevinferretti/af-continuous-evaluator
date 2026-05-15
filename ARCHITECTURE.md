@@ -205,7 +205,7 @@ Decision authority:
 - Cannot create target-app patches.
 - Cannot trigger remediation.
 
-Reports are stored in the AgentForge database as versioned records. Approved reports can be exported to Markdown for deliverables.
+Reports are stored in the AgentForge database as versioned records. Operators can download any visible report version as Markdown; approved reports are the official deliverable versions.
 
 ## Deterministic Platform Services
 
@@ -1015,7 +1015,7 @@ Screens:
 - Run Detail: timeline, attempts, statuses, costs, trace links, artifacts, errors.
 - Findings Review: review judge-confirmed findings, approve/reject, file report, approve regression conversion.
 - Regression Suite: canonical evals, last result, failing/reappeared issues, GitLab MR status.
-- Reports: view and export approved Markdown reports.
+- Reports: view Markdown report versions and export them with review-state filenames.
 - Settings: target config, model profiles, LangSmith status, GitLab status, fixture references.
 
 The reviewer experience uses the same operator console and shared credentials as the sole developer/operator.
