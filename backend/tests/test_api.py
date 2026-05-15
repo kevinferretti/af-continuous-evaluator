@@ -154,6 +154,43 @@ def test_api_retries_blocked_regression_export(monkeypatch, tmp_path) -> None:
     assert retried["regression_drafts"][0]["merge_request_url"].endswith("/13")
 
 
+def test_api_cancels_queued_campaign(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENTFORGE_ENV", "local")
+    monkeypatch.setenv("AGENTFORGE_STORE", "memory")
+    monkeypatch.setenv("AGENTFORGE_EXECUTION_BACKEND", "worker")
+    monkeypatch.setenv("ARTIFACT_ROOT", str(tmp_path))
+    monkeypatch.delenv("AGENTFORGE_OPERATOR_PASSWORD", raising=False)
+    monkeypatch.delenv("AGENTFORGE_AUTH_SALT", raising=False)
+    get_service.cache_clear()
+    get_store.cache_clear()
+
+    client = TestClient(app)
+    token = client.post("/api/auth/login", json={"password": "agentforge-local"}).json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    response = client.post(
+        "/api/campaigns/start",
+        json={"preset_id": "smoke-openemr-v1"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    run_id = response.json()["id"]
+
+    cancelled = client.post(f"/api/campaigns/{run_id}/cancel", headers=headers)
+
+    assert cancelled.status_code == 200
+    payload = cancelled.json()
+    assert payload["status"] == "stopped"
+    assert payload["stop_reason"] == "operator_cancelled"
+    assert payload["stopped_at"] is not None
+    assert any(
+        event["message_type"] == "CampaignStopped" and event["status"] == "operator_cancelled"
+        for event in payload["events"]
+    )
+    get_service.cache_clear()
+    get_store.cache_clear()
+    monkeypatch.delenv("AGENTFORGE_EXECUTION_BACKEND", raising=False)
+
+
 def test_api_uses_deployed_execution_mode(monkeypatch) -> None:
     monkeypatch.setenv("AGENTFORGE_ENV", "deployed")
     monkeypatch.setenv("AGENTFORGE_STORE", "memory")

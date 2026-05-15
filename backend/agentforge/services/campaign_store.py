@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from threading import RLock
 from typing import Any, Protocol
 from uuid import uuid4
@@ -36,6 +37,8 @@ from sqlalchemy.orm import sessionmaker
 class CampaignStore(Protocol):
     def save(self, run: CampaignRun) -> None: ...
 
+    def get(self, run_id: str) -> CampaignRun | None: ...
+
     def latest(self) -> CampaignRun | None: ...
 
     def all(self) -> list[CampaignRun]: ...
@@ -61,8 +64,17 @@ class InMemoryCampaignStore:
 
     def save(self, run: CampaignRun) -> None:
         with self._lock:
+            run = self._preserve_operator_cancelled_run(
+                run,
+                next((existing for existing in self.runs if existing.id == run.id), None),
+            )
             self.runs = [existing for existing in self.runs if existing.id != run.id]
             self.runs.append(run.model_copy(deep=True))
+
+    def get(self, run_id: str) -> CampaignRun | None:
+        with self._lock:
+            run = next((existing for existing in self.runs if existing.id == run_id), None)
+            return run.model_copy(deep=True) if run else None
 
     def latest(self) -> CampaignRun | None:
         with self._lock:
@@ -80,6 +92,38 @@ class InMemoryCampaignStore:
                     self.runs[index] = claimed.model_copy(deep=True)
                     return claimed.model_copy(deep=True)
             return None
+
+    @staticmethod
+    def _preserve_operator_cancelled_run(
+        incoming: CampaignRun,
+        existing: CampaignRun | None,
+    ) -> CampaignRun:
+        if (
+            existing is None
+            or existing.status != "stopped"
+            or existing.stop_reason != "operator_cancelled"
+            or incoming.stop_reason == "operator_cancelled"
+        ):
+            return incoming
+        cancellation_events = [
+            event
+            for event in existing.events
+            if event.message_type == "CampaignStopped" and event.status == "operator_cancelled"
+        ]
+        merged = incoming.model_copy(
+            deep=True,
+            update={
+                "status": "stopped",
+                "stop_reason": "operator_cancelled",
+                "stopped_at": existing.stopped_at or datetime.now(UTC),
+            },
+        )
+        if cancellation_events and not any(
+            event.message_type == "CampaignStopped" and event.status == "operator_cancelled"
+            for event in merged.events
+        ):
+            merged.events.append(cancellation_events[-1])
+        return merged
 
     def review_finding(
         self,
@@ -243,8 +287,13 @@ class SqlAlchemyCampaignStore:
                 )
 
     def save(self, run: CampaignRun) -> None:
-        run_state = run.model_dump(mode="json")
         with self.session_factory.begin() as session:
+            existing_record = session.get(CampaignRunRecord, run.id)
+            run = InMemoryCampaignStore._preserve_operator_cancelled_run(
+                run,
+                self._run_from_record(existing_record),
+            )
+            run_state = run.model_dump(mode="json")
             existing_event_count = (
                 session.scalar(
                     select(func.count())
@@ -433,6 +482,10 @@ class SqlAlchemyCampaignStore:
                         judge_escalation_count=cost.judge_escalation_count,
                     )
                 )
+
+    def get(self, run_id: str) -> CampaignRun | None:
+        with self.session_factory() as session:
+            return self._run_from_record(session.get(CampaignRunRecord, run_id))
 
     def latest(self) -> CampaignRun | None:
         with self.session_factory() as session:
