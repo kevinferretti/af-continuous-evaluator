@@ -311,6 +311,7 @@ export interface ConsoleState {
     artifact_root: string;
     langsmith_configured: boolean;
     gitlab_configured: boolean;
+    gitlab_missing_config: string[];
     database_url_configured: boolean;
     target_config: {
       id: string;

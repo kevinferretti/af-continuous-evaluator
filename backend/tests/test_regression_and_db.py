@@ -4,7 +4,11 @@ from agentforge.db.base import Base
 from agentforge.models import EvalDefinition, OrchestratorDecision, RegressionEvalDraft
 from agentforge.services.campaign import CampaignService
 from agentforge.services.campaign_store import InMemoryCampaignStore, SqlAlchemyCampaignStore
-from agentforge.services.regression import GitLabRegressionExporter
+from agentforge.services.regression import (
+    GitLabExportError,
+    GitLabExportResult,
+    GitLabRegressionExporter,
+)
 from fake_models import FakeChatModel
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
@@ -176,6 +180,57 @@ def test_service_review_marks_finding_regression_tracked_after_gitlab_export(
     assert reviewed.findings[0].state.value == "regression_tracked"
     assert reviewed.regression_drafts[0].status == "mr_created"
     assert reviewed.regression_drafts[0].merge_request_url.endswith("/11")
+
+
+def test_service_retries_blocked_regression_export(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "agentforge.services.campaign.build_chat_model",
+        lambda _profile: FakeChatModel(),
+    )
+
+    class FlakyExporter:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def export(self, draft):
+            self.calls += 1
+            if self.calls == 1:
+                raise GitLabExportError("temporary GitLab outage")
+            return GitLabExportResult(
+                url="https://gitlab.example/group/project/-/merge_requests/12",
+                project_path="group/project",
+                branch=draft.gitlab_branch,
+                file_path=f"evals/regressions/{draft.id}.yaml",
+                merge_request_iid=12,
+            )
+
+    store = InMemoryCampaignStore()
+    service = CampaignService(load_config(), store, artifact_root=tmp_path)
+    exporter = FlakyExporter()
+    service.regression_exporter = exporter
+    run = service.run_campaign("smoke-openemr-v1")
+
+    blocked = service.review_finding(
+        run.findings[0].id,
+        finding_approved=True,
+        report_approved=True,
+        regression_approved=True,
+    )
+
+    assert blocked is not None
+    draft_id = blocked.regression_drafts[0].id
+    assert blocked.findings[0].state.value == "filed_internal"
+    assert blocked.regression_drafts[0].status == "mr_blocked"
+    assert blocked.regression_drafts[0].export_error == "temporary GitLab outage"
+
+    retried = service.export_regression(draft_id)
+
+    assert retried is not None
+    assert exporter.calls == 2
+    assert retried.findings[0].state.value == "regression_tracked"
+    assert retried.regression_drafts[0].status == "mr_created"
+    assert retried.regression_drafts[0].merge_request_url.endswith("/12")
+    assert retried.regression_drafts[0].export_error is None
 
 
 def test_gitlab_regression_exporter_creates_branch_commit_and_merge_request() -> None:

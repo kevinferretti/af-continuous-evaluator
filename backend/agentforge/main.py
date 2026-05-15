@@ -10,7 +10,11 @@ from pydantic import BaseModel
 
 from agentforge.auth import authenticate_operator, configured_password, require_operator
 from agentforge.config_loader import load_config
-from agentforge.services.campaign import CampaignService
+from agentforge.services.campaign import (
+    CampaignService,
+    RegressionExportNotFound,
+    RegressionExportStatusError,
+)
 from agentforge.services.campaign_store import (
     CampaignStore,
     InMemoryCampaignStore,
@@ -172,6 +176,19 @@ def export_report_markdown(report_id: str):
 @app.get("/api/regressions", dependencies=[Depends(require_operator)])
 def list_regressions():
     return get_service().get_console_state().regression_drafts
+
+
+@app.post("/api/regressions/{regression_id}/export", dependencies=[Depends(require_operator)])
+def export_regression(regression_id: str):
+    try:
+        run = get_service().export_regression(regression_id)
+    except RegressionExportNotFound as exc:
+        raise HTTPException(status_code=404, detail="Regression draft not found") from exc
+    except RegressionExportStatusError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if run is None:
+        raise HTTPException(status_code=404, detail="No campaign run exists")
+    return run
 
 
 @app.get("/api/artifacts/{artifact_id}", dependencies=[Depends(require_operator)])

@@ -64,6 +64,17 @@ export async function reviewFinding(
   return response.json();
 }
 
+export async function exportRegression(regressionId: string, token: string): Promise<CampaignRun> {
+  const response = await fetch(`${API_BASE}/api/regressions/${regressionId}/export`, {
+    method: "POST",
+    headers: authHeaders(token)
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to export regression: ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function exportReportMarkdown(reportId: string, token: string): Promise<string> {
   const response = await fetch(`${API_BASE}/api/reports/${reportId}/markdown`, {
     headers: authHeaders(token)

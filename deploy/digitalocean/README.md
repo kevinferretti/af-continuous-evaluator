@@ -65,7 +65,7 @@ LANGSMITH_TRACING=true
 LANGSMITH_PROJECT=agentforge-deployed
 LANGSMITH_ENDPOINT=https://api.smith.langchain.com
 GITLAB_TOKEN=
-GITLAB_PROJECT_PATH=
+GITLAB_PROJECT_PATH=kevinferretti/af-continuous-evaluator
 GITLAB_DEFAULT_BRANCH=main
 ```
 
