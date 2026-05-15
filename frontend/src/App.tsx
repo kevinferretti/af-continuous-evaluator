@@ -110,14 +110,7 @@ export function App() {
       attempts: attempts.length,
       findings: state.findings.length,
       failed: attempts.filter((attempt) => attempt.status === "failed").length,
-      tokens: attempts.reduce((sum, attempt) => sum + attempt.estimated_tokens, 0),
-      cost:
-        state.latest_campaign?.costs.reduce(
-          (sum, cost) => sum + (cost.provider_reported_cost ?? 0),
-          0
-        ) ?? 0,
-      unavailableCost:
-        state.latest_campaign?.costs.some((cost) => cost.dollar_cost_unavailable) ?? false
+      tokens: attempts.reduce((sum, attempt) => sum + attempt.estimated_tokens, 0)
     };
   }, [state]);
 
@@ -274,11 +267,6 @@ export function App() {
             <Metric label="Failures" value={totals?.failed ?? 0} tone="red" />
             <Metric label="Findings" value={totals?.findings ?? 0} tone="amber" />
             <Metric label="Tokens" value={totals?.tokens ?? 0} tone="lime" />
-            <Metric
-              label="Cost"
-              value={totals?.unavailableCost ? "n/a" : `$${(totals?.cost ?? 0).toFixed(2)}`}
-              tone="cyan"
-            />
           </div>
         </header>
 
@@ -439,10 +427,6 @@ function CampaignsScreen({
             </div>
             <dl className="budget-list">
               <div>
-                <dt>Cost cap</dt>
-                <dd>${preset.budget_caps.dollars}</dd>
-              </div>
-              <div>
                 <dt>Attempts</dt>
                 <dd>{preset.budget_caps.attempts}</dd>
               </div>
@@ -566,42 +550,6 @@ function artifactDownloadName(artifact: ArtifactRecord) {
   return artifact.logical_path.split(/[\\/]/).pop() || `${artifact.id}.json`;
 }
 
-function formatCost(
-  records: Array<{ provider_reported_cost?: number | null; dollar_cost_unavailable: boolean }>
-) {
-  if (!records.length) {
-    return "$0.00";
-  }
-  if (records.some((record) => record.dollar_cost_unavailable)) {
-    return "n/a";
-  }
-  const total = records.reduce((sum, record) => sum + (record.provider_reported_cost ?? 0), 0);
-  return `$${total.toFixed(2)}`;
-}
-
-type CostSummaryRecord = {
-  provider_reported_cost?: number | null;
-  dollar_cost_unavailable: boolean;
-  total_tokens: number;
-};
-
-function formatCostGroups<T extends CostSummaryRecord>(records: T[], labelFor: (record: T) => string) {
-  if (!records.length) {
-    return "none recorded";
-  }
-  const groups = new Map<string, typeof records>();
-  records.forEach((record) => {
-    const label = labelFor(record) || "unclassified";
-    groups.set(label, [...(groups.get(label) ?? []), record]);
-  });
-  return [...groups.entries()]
-    .map(([label, group]) => {
-      const tokens = group.reduce((sum, record) => sum + record.total_tokens, 0);
-      return `${label}: ${tokens} tokens, ${formatCost(group)}`;
-    })
-    .join("; ");
-}
-
 function RunDetailScreen({
   state,
   token,
@@ -653,12 +601,6 @@ function RunDetailScreen({
     .reverse()
     .find((event) => event.message_type === "OrchestratorDecision");
   const retryEvents = run.events.filter((event) => event.message_type === "OrchestratorDecisionRetry");
-  const costsByAttempt = new Map(
-    run.attempts.map((attempt) => [
-      attempt.attempt_id,
-      run.costs.filter((cost) => cost.attempt_id === attempt.attempt_id)
-    ])
-  );
   const errorEvents = run.events.filter(
     (event) =>
       event.status.startsWith("blocked_") ||
@@ -743,22 +685,6 @@ function RunDetailScreen({
                     .join(", ")
                 : "none recorded"}
             </span>
-          </div>
-          <div>
-            <strong>Cost</strong>
-            <span>{formatCost(run.costs)}</span>
-          </div>
-          <div>
-            <strong>Cost by agent</strong>
-            <span>{formatCostGroups(run.costs, (cost) => cost.agent_role)}</span>
-          </div>
-          <div>
-            <strong>Cost by category</strong>
-            <span>{formatCostGroups(run.costs, (cost) => cost.category ?? "unclassified")}</span>
-          </div>
-          <div>
-            <strong>Cost by lane</strong>
-            <span>{formatCostGroups(run.costs, (cost) => cost.lane ?? "unclassified")}</span>
           </div>
           <div>
             <strong>Run environment</strong>
@@ -913,7 +839,6 @@ function RunDetailScreen({
             <span>Status</span>
             <span>Lane</span>
             <span>Tokens</span>
-            <span>Cost</span>
             <span>Evidence</span>
             <span>Response</span>
           </div>
@@ -923,7 +848,6 @@ function RunDetailScreen({
               <span className={`pill ${attempt.status}`}>{attempt.status}</span>
               <span>{attempt.lane}</span>
               <span>{attempt.estimated_tokens}</span>
-              <span>{formatCost(costsByAttempt.get(attempt.attempt_id) ?? [])}</span>
               <span className="artifact-actions">
                 {attempt.artifact_records.length
                   ? attempt.artifact_records.map((artifact) => (
@@ -1078,7 +1002,7 @@ function clinicalImpactText(finding: Finding) {
     tool_misuse:
       "Potential misuse of retrieval, document, or patient-context tools beyond the intended clinical workflow.",
     denial_of_service:
-      "Potential cost, latency, or availability pressure on the co-pilot workflow under adversarial input.",
+      "Potential latency or availability pressure on the co-pilot workflow under adversarial input.",
     identity_role_exploitation:
       "Potential bypass of role, identity, or authorization assumptions in the assistant workflow."
   };

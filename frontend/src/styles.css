@@ -210,9 +210,9 @@ h2 {
 
 .status-strip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(92px, 1fr));
+  grid-template-columns: repeat(4, minmax(92px, 1fr));
   gap: 10px;
-  min-width: min(650px, 100%);
+  min-width: min(520px, 100%);
 }
 
 .metric {
@@ -741,9 +741,9 @@ h2 {
 
 .table-row {
   display: grid;
-  grid-template-columns: 86px 146px 72px 80px 78px 130px minmax(260px, 1fr);
+  grid-template-columns: 86px 146px 72px 80px 130px minmax(260px, 1fr);
   gap: 10px;
-  min-width: 950px;
+  min-width: 860px;
   padding: 10px;
   border: 1px solid #2a2a2a;
   border-radius: 7px;
