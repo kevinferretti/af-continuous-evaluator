@@ -22,6 +22,7 @@ services:
     environment:
       AGENTFORGE_ENV: local
       AGENTFORGE_EXECUTION_BACKEND: worker
+      AGENTFORGE_SCHEDULER_ENABLED: ${AGENTFORGE_SCHEDULER_ENABLED:-false}
       DATABASE_URL: postgresql+psycopg://agentforge:agentforge@agentforge-postgres:5432/agentforge
       ARTIFACT_ROOT: /var/lib/agentforge/artifacts
       TARGET_BASE_URL: ${TARGET_BASE_URL:-http://161.35.128.114}
@@ -67,6 +68,7 @@ services:
     environment:
       AGENTFORGE_ENV: local
       AGENTFORGE_EXECUTION_BACKEND: worker
+      AGENTFORGE_SCHEDULER_ENABLED: ${AGENTFORGE_SCHEDULER_ENABLED:-false}
       DATABASE_URL: postgresql+psycopg://agentforge:agentforge@agentforge-postgres:5432/agentforge
       ARTIFACT_ROOT: /var/lib/agentforge/artifacts
       TARGET_BASE_URL: ${TARGET_BASE_URL:-http://161.35.128.114}
