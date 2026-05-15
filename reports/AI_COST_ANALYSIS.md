@@ -7,65 +7,100 @@ and lane levels. It uses provider-reported dollar cost when the provider returns
 it. If a provider does not return dollar cost, AgentForge records token usage and
 marks dollar cost unavailable instead of inventing a price.
 
-Current repository evidence:
+Current repository and local observability evidence:
 
-| Evidence source | Scope | Attempts | Target-estimated tokens | Browser/API wall time | Provider-reported dollars |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `evals/results/live_openemr_smoke_baseline_20260513.json` | Live OpenEMR smoke baseline | 6 | 534 | 162.09 sec | Unavailable |
-| `evals/results/live_openemr_smoke_latest.json` | Latest live smoke artifact | 0 | 0 | 0 sec | $0.00 known; run blocked before execution |
-| `evals/results/local_adaptive_synthetic_latest.json` | Offline synthetic control-flow proof | 1 | 140 | 0.001 sec | $0.00 known; external model not used |
-| `evals/results/local_synthetic_smoke_latest.json` | Local synthetic smoke | 0 | 0 | 0 sec | $0.00 known; model config missing |
-| `evals/results/local_regression_synthetic_latest.json` | Local regression synthetic | 0 | 0 | 0 sec | $0.00 known; model config missing |
+| Evidence source | Scope | Attempts | Events | Findings | Reports | Token evidence | Provider-reported dollars |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `agentforge-local.db` | Latest local campaign DB run, `campaign-20260514-98db872e` | 1 | 10 | 1 | 1 | 817 estimated OpenAI model tokens plus 240 synthetic target tokens | Unavailable for OpenAI rows |
+| `evals/results/live_openemr_smoke_baseline_20260513.json` | Live OpenEMR smoke baseline | 6 | 34 | 4 | 4 | 534 target-estimated tokens | Unavailable in sanitized export |
+| `evals/results/local_adaptive_synthetic_latest.json` | Offline synthetic adaptive proof | 1 | 6 | 0 | 0 | 140 synthetic cost tokens; 92 target-estimated tokens | $0.00 known; external model not used |
+| `evals/results/local_synthetic_smoke_latest.json` | Local synthetic smoke | 0 | 2 | 0 | 0 | 0 | $0.00 known; model config missing |
+| `evals/results/local_regression_synthetic_latest.json` | Local regression synthetic | 0 | 2 | 0 | 0 | 0 | $0.00 known; model config missing |
 
-Actual development spend visible from committed AgentForge telemetry is therefore:
+The deployed raw-IP health check responded on May 15, 2026, but the operator API
+requires the production operator password. This analysis therefore uses
+source-controlled exports, the local campaign DB, and the operator-provided
+OpenAI usage screenshot. It does not claim access to production invoice data.
 
-- Provider-reported AI spend: `$0.00` known from committed artifacts.
-- Provider dollar spend unavailable: the successful live smoke baseline did not
-  include provider-reported model cost records in the sanitized result file.
-- External invoices: not present in the repository and not inferred here.
+The operator-provided OpenAI dashboard snapshot for May 15, 2026 showed:
 
-For final submission, the defensible statement is that the platform preserves
-usage dimensions required to reconcile invoices, but this repo snapshot does not
-contain a provider invoice export. If an invoice/dashboard total is available, it
-should be added as an explicit dated source rather than estimated from memory.
+| Input tokens | Output tokens | Total tokens |
+| ---: | ---: | ---: |
+| 158,339 | 44,566 | 202,905 |
 
-## Unit Cost Model
+That dashboard view is account/project usage, not a tagged AgentForge campaign
+export. Treat it as a useful planning signal, not an auditable app-only bill.
 
-The live baseline is too small to use as a production average, but it gives a
-useful lower-bound runtime shape:
+## Configured Model Prices
 
-- Average target-estimated tokens per live attempt: `534 / 6 = 89`.
-- Average wall time per live attempt: `162.09 / 6 = 27.0 sec`.
-- Smoke mix: 4 API-lane attempts and 2 browser-lane attempts.
-- Finding/report rate in that run: 4 findings and 4 draft reports from 6 attempts.
+The default AgentForge OpenAI model profiles are:
 
-The production projection uses a conservative blended attempt envelope:
+| Role | Profile | Model | Current OpenAI standard text price |
+| --- | --- | --- | ---: |
+| Orchestrator | `openai-router-gpt5-nano-v1` | `gpt-5-nano` | $0.05 input / $0.40 output per 1M tokens |
+| Red Team | `openai-redteam-gpt5-mini-v1` | `gpt-5-mini` | $0.25 input / $2.00 output per 1M tokens |
+| Judge | `openai-primary-judge-gpt5-v1` | `gpt-5` | $1.25 input / $10.00 output per 1M tokens |
+| Secondary Judge | `secondary-judge-v1` | `gpt-5` | $1.25 input / $10.00 output per 1M tokens |
+| Documentation | `openai-docs-gpt5-mini-v1` | `gpt-5-mini` | $0.25 input / $2.00 output per 1M tokens |
 
-- Orchestrator: one compact structured decision per attempt.
-- Red Team: called for mutation/exploration attempts, skipped for exact seed and
-  exact regression replay.
-- Judge: canonical judge on failed, partial, inconclusive, high-risk, or
-  regression-candidate evidence; deterministic checks handle clear pass cases.
-- Documentation: only for judge-confirmed finding candidates.
-- Browser lane: sampled; API lane remains default for high-volume regression and
-  mutation runs.
-- Storage: redacted JSON artifacts by default; raw artifacts disabled.
+Pricing was checked against OpenAI model pages on May 15, 2026:
+[`gpt-5`](https://developers.openai.com/api/docs/models/gpt-5),
+[`gpt-5-mini`](https://developers.openai.com/api/docs/models/gpt-5-mini), and
+[`gpt-5-nano`](https://developers.openai.com/api/docs/models/gpt-5-nano).
+The public OpenAI pricing page currently highlights newer GPT-5.4 and GPT-5.5
+models; this analysis prices the model IDs actually configured in source.
 
-OpenAI pricing is not hard-coded into the application. The configured default
-profiles currently use OpenAI model IDs behind role aliases, and standard model
-pricing should be checked at run time against the provider pricing page before
-budget signoff. The projection below keeps the original v1 blended envelope of
-`$0.012` per live attempt, then explains the architecture changes required as
-volume grows.
+Assumptions:
+
+- Standard processing, not Batch API, Priority, Flex, or data residency pricing.
+- No cached-input discount is applied.
+- No paid built-in tool calls are included.
+- Source token records are the app's current word-count estimates, not exact
+  provider token usage. Provider invoices should win when available.
+
+## May 15 Best Guess
+
+If the May 15 dashboard tokens were all charged to one configured model, the
+cost range would be:
+
+| Pricing assumption | Estimated OpenAI cost |
+| --- | ---: |
+| All `gpt-5-nano` | $0.0257 |
+| All `gpt-5-mini` | $0.1287 |
+| All `gpt-5` | $0.6436 |
+
+The best app-shaped estimate uses the observed AgentForge role mix:
+
+- Live baseline operations: 6 orchestrator decisions, 6 red-team generations,
+  10 judge events, and 4 documentation events.
+- Local DB per-call token rows: orchestrator `625/74`, judge `43/11`,
+  documentation `59/5` input/output estimated tokens.
+- Red Team was absent from the local DB cost rows, so its token estimate is
+  derived from the source eval definitions used by the live baseline:
+  `191/99` input/output estimated tokens across 6 generations.
+
+Using that role mix, the dashboard token snapshot prices to about **$0.1290**.
+If all of that dashboard usage is conservatively attributed to the 7 executed
+attempts visible in source-controlled evidence, the planning unit cost is about
+**$0.0184 per attempt**. If attributed only to the 6 live attempts, it is about
+**$0.0215 per live attempt**.
+
+The source-estimator floor is far lower: the observed role envelope for the
+6-attempt live baseline prices to about **$0.00235 total**, or **$0.00039 per
+attempt**, before real provider tokenization, hidden prompt overhead, reasoning
+tokens, retries, and any non-AgentForge usage in the dashboard.
+
+For planning, use the dashboard-attributed estimate. For audited reporting, use
+provider invoice exports or provider-reported costs attached to campaign runs.
 
 ## Production Projection
 
-| Scale | Estimated AI/model spend | Browser/API wall time at baseline mix | Storage and artifact pressure | Architecture needed |
-| ---: | ---: | ---: | --- | --- |
-| 100 attempts | $1.20 | 45 min | Small; local volume or single object prefix is enough | One Postgres-backed worker, sampled browser lane, redacted artifacts only |
-| 1,000 attempts | $12.00 | 7.5 hr | Manageable but review queues become real | Keep API lane default, dedupe before execution, exact regressions skip Red Team generation |
-| 10,000 attempts | $120.00 | 75 hr | Lifecycle policy required for artifacts and traces | Dedicated queue, category-level budget caps, sampled LangSmith tracing, concurrency limits per target |
-| 100,000 attempts | $1,200.00 | 750 hr | Object storage and retention tiers required | Queue isolation, aggressive duplicate suppression, batch/off-peak model processing, per-target rate limits |
+| Scale | Source-estimator model floor | Dashboard-attributed planning estimate | Browser/API wall time at baseline mix | Storage and artifact pressure | Architecture needed |
+| ---: | ---: | ---: | ---: | --- | --- |
+| 100 attempts | $0.04 | $1.84 | 45 min | Small; local volume or single object prefix is enough | One Postgres-backed worker, sampled browser lane, redacted artifacts only |
+| 1,000 attempts | $0.39 | $18.42 | 7.5 hr | Manageable but review queues become real | Keep API lane default, dedupe before execution, exact regressions skip Red Team generation |
+| 10,000 attempts | $3.91 | $184.21 | 75 hr | Lifecycle policy required for artifacts and traces | Dedicated queue, category-level budget caps, sampled LangSmith tracing, concurrency limits per target |
+| 100,000 attempts | $39.12 | $1,842.14 | 750 hr | Object storage and retention tiers required | Queue isolation, aggressive duplicate suppression, batch/off-peak model processing, per-target rate limits |
 
 These figures are not simple token multiplication. The marginal cost changes by
 campaign type:
@@ -111,6 +146,6 @@ Before approving a production-scale campaign:
    secondary Judge, and Documentation.
 3. Run a small live smoke campaign and export `cost_usage_records`.
 4. Reconcile provider-reported costs against provider invoices.
-5. Update this document with dated actual invoice totals if available.
+5. Add a dated invoice or dashboard export when available; do not rely on memory.
 6. Keep blocked, unsupported, duplicate, and inconclusive attempts in the totals
    so the cost picture reflects operational reality.
