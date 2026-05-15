@@ -132,6 +132,7 @@ button {
 
 .rail button,
 .primary-action,
+.danger-action,
 .review-actions button {
   display: inline-flex;
   align-items: center;
@@ -160,6 +161,7 @@ button {
 
 .rail svg,
 .primary-action svg,
+.danger-action svg,
 .review-actions svg,
 .section-heading svg {
   width: 18px;
@@ -378,6 +380,28 @@ h2 {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
+}
+
+.section-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.danger-action {
+  min-height: 32px;
+  padding: 0 10px;
+  color: #fff5f6;
+  border-color: var(--red);
+  background: #2a1014;
+  font-weight: 900;
+}
+
+.danger-action:disabled {
+  cursor: progress;
+  opacity: 0.7;
 }
 
 .trace,

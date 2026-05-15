@@ -48,6 +48,17 @@ export async function startCampaign(presetId: string, token: string): Promise<Ca
   return response.json();
 }
 
+export async function cancelCampaign(campaignId: string, token: string): Promise<CampaignRun> {
+  const response = await fetch(`${API_BASE}/api/campaigns/${campaignId}/cancel`, {
+    method: "POST",
+    headers: authHeaders(token)
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to cancel campaign: ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function reviewFinding(
   findingId: string,
   decision: ReviewDecision,

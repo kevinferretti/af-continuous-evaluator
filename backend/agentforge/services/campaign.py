@@ -293,6 +293,8 @@ class CampaignService:
             return run
 
         while eligible:
+            if self.apply_operator_cancel(run):
+                break
             if self.apply_stop_policy(run, preset):
                 break
 
@@ -436,6 +438,56 @@ class CampaignService:
         )
         self.store.save(run)
         return run
+
+    def cancel_campaign(
+        self,
+        campaign_id: str,
+        *,
+        operator_id: str = "shared-operator",
+    ) -> CampaignRun | None:
+        run = self.store.get(campaign_id)
+        if run is None:
+            return None
+        if run.status not in {"queued", "running"}:
+            return run
+        run.status = "stopped"
+        run.stop_reason = "operator_cancelled"
+        run.stopped_at = datetime.now(UTC)
+        run.events.append(
+            self.event(
+                "CampaignStopped",
+                run,
+                AgentRole.policy_engine,
+                status="operator_cancelled",
+                detail={"operator_id": operator_id},
+            )
+        )
+        self.store.save(run)
+        return run
+
+    def apply_operator_cancel(self, run: CampaignRun) -> bool:
+        stored = self.store.get(run.id)
+        if (
+            stored is None
+            or stored.status != "stopped"
+            or stored.stop_reason != "operator_cancelled"
+        ):
+            return False
+        run.status = "stopped"
+        run.stop_reason = "operator_cancelled"
+        run.stopped_at = stored.stopped_at or datetime.now(UTC)
+        if not any(
+            event.message_type == "CampaignStopped" and event.status == "operator_cancelled"
+            for event in run.events
+        ):
+            cancellation_events = [
+                event
+                for event in stored.events
+                if event.message_type == "CampaignStopped" and event.status == "operator_cancelled"
+            ]
+            if cancellation_events:
+                run.events.append(cancellation_events[-1])
+        return True
 
     def block_run_for_runtime_error(
         self,

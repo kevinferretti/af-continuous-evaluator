@@ -130,6 +130,14 @@ def start_campaign(request: StartCampaignRequest):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@app.post("/api/campaigns/{campaign_id}/cancel", dependencies=[Depends(require_operator)])
+def cancel_campaign(campaign_id: str):
+    run = get_service().cancel_campaign(campaign_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Campaign run not found")
+    return run
+
+
 @app.get("/api/campaigns/latest", dependencies=[Depends(require_operator)])
 def latest_campaign():
     return get_store().latest()

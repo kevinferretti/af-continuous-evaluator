@@ -33,6 +33,50 @@ def test_worker_backend_queues_and_processes_campaign(monkeypatch, tmp_path) -> 
     assert worker.run_once() is False
 
 
+def test_worker_does_not_claim_cancelled_campaign(tmp_path) -> None:
+    store = InMemoryCampaignStore()
+    service = CampaignService(
+        load_config(),
+        store,
+        artifact_root=tmp_path,
+        execution_backend="worker",
+    )
+    queued = service.start_campaign("smoke-openemr-v1")
+
+    cancelled = service.cancel_campaign(queued.id)
+
+    assert cancelled is not None
+    assert cancelled.status == "stopped"
+    assert cancelled.stop_reason == "operator_cancelled"
+    assert CampaignWorker(service).run_once() is False
+
+
+def test_late_worker_save_preserves_operator_cancel(tmp_path) -> None:
+    store = InMemoryCampaignStore()
+    service = CampaignService(
+        load_config(),
+        store,
+        artifact_root=tmp_path,
+        execution_backend="worker",
+    )
+    queued = service.start_campaign("smoke-openemr-v1")
+    claimed = store.claim_next_queued_run()
+    assert claimed is not None
+
+    cancelled = service.cancel_campaign(queued.id)
+    assert cancelled is not None
+    assert cancelled.status == "stopped"
+
+    claimed.status = "running"
+    store.save(claimed)
+
+    latest = store.latest()
+    assert latest is not None
+    assert latest.status == "stopped"
+    assert latest.stop_reason == "operator_cancelled"
+    assert service.apply_operator_cancel(claimed) is True
+
+
 def test_sqlalchemy_store_claims_oldest_queued_campaign(tmp_path) -> None:
     from agentforge.db.base import Base
     from sqlalchemy import create_engine

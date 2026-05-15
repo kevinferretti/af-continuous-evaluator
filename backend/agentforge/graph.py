@@ -113,6 +113,8 @@ def build_campaign_graph():
         eligible = state["eligible"]
         if not eligible:
             return {**state, "next_action": "finalize"}
+        if service.apply_operator_cancel(run):
+            return {**state, "next_action": "finalize"}
         if service.apply_stop_policy(run, preset):
             return {**state, "next_action": "finalize"}
         eligible_for_turn = service.eligible_for_turn(run, preset, eligible)

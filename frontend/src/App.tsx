@@ -13,6 +13,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Square,
   Target,
   TimerReset
 } from "lucide-react";
@@ -24,6 +25,7 @@ import {
   exportReportMarkdown,
   fetchConsoleState,
   login,
+  cancelCampaign,
   reviewFinding,
   startCampaign
 } from "./api";
@@ -69,6 +71,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [startingPreset, setStartingPreset] = useState<string | null>(null);
+  const [cancellingCampaign, setCancellingCampaign] = useState<string | null>(null);
   const [exportingRegression, setExportingRegression] = useState<string | null>(null);
 
   useEffect(() => {
@@ -139,6 +142,32 @@ export function App() {
       setError(caught instanceof Error ? caught.message : "Failed to start campaign");
     } finally {
       setStartingPreset(null);
+    }
+  }
+
+  async function onCancelCampaign(run: CampaignRun) {
+    if (!window.confirm(`Cancel ${run.id}?`)) {
+      return;
+    }
+    setCancellingCampaign(run.id);
+    setError(null);
+    try {
+      const cancelled = await cancelCampaign(run.id, token);
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              latest_campaign:
+                current.latest_campaign?.id === cancelled.id
+                  ? cancelled
+                  : current.latest_campaign
+            }
+          : current
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to cancel campaign");
+    } finally {
+      setCancellingCampaign(null);
     }
   }
 
@@ -256,7 +285,15 @@ export function App() {
         {screen === "campaigns" && (
           <CampaignsScreen state={state} startingPreset={startingPreset} onStart={onStart} />
         )}
-        {screen === "run" && <RunDetailScreen state={state} token={token} onError={setError} />}
+        {screen === "run" && (
+          <RunDetailScreen
+            state={state}
+            token={token}
+            cancellingCampaign={cancellingCampaign}
+            onCancel={onCancelCampaign}
+            onError={setError}
+          />
+        )}
         {screen === "findings" && (
           <FindingsScreen
             state={state}
@@ -568,10 +605,14 @@ function formatCostGroups<T extends CostSummaryRecord>(records: T[], labelFor: (
 function RunDetailScreen({
   state,
   token,
+  cancellingCampaign,
+  onCancel,
   onError
 }: {
   state: ConsoleState;
   token: string;
+  cancellingCampaign: string | null;
+  onCancel: (run: CampaignRun) => void;
   onError: (message: string | null) => void;
 }) {
   const run = state.latest_campaign;
@@ -629,7 +670,21 @@ function RunDetailScreen({
       <section className="panel">
         <div className="section-heading">
           <h2>{run.id}</h2>
-          <span className={`status ${run.status}`}>{run.status}</span>
+          <div className="section-actions">
+            {(run.status === "queued" || run.status === "running") && (
+              <button
+                className="danger-action"
+                type="button"
+                onClick={() => onCancel(run)}
+                disabled={cancellingCampaign === run.id}
+                title={`Cancel ${run.id}`}
+              >
+                {cancellingCampaign === run.id ? <RefreshCw className="spin" /> : <Square />}
+                <span>{cancellingCampaign === run.id ? "Cancelling" : "Cancel"}</span>
+              </button>
+            )}
+            <span className={`status ${run.status}`}>{run.status}</span>
+          </div>
         </div>
         <div className="timeline">
           {run.events.slice(-12).map((event, index) => (
