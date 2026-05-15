@@ -643,6 +643,43 @@ h2 {
   height: 10px;
 }
 
+.trend-list {
+  display: grid;
+  gap: 10px;
+}
+
+.trend-row {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #161616;
+}
+
+.trend-row div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.trend-row strong {
+  color: var(--text);
+}
+
+.trend-row span,
+.trend-row p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.trend-row meter {
+  width: 100%;
+  height: 10px;
+}
+
 .evidence-list {
   display: grid;
   gap: 10px;

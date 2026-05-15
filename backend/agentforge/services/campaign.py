@@ -39,6 +39,7 @@ from agentforge.models import (
     OrchestratorRecommendation,
     RegressionEvalDraft,
     ReportVersion,
+    ResilienceTrendPoint,
     TargetExecutionResult,
 )
 from agentforge.services.campaign_store import CampaignStore
@@ -1873,6 +1874,7 @@ class CampaignService:
             reports=latest.reports if latest is not None else [],
             regression_drafts=latest.regression_drafts if latest is not None else [],
             coverage=self.coverage_metrics(latest),
+            resilience_trend=self.resilience_trend(),
             settings=settings,
         )
 
@@ -2016,6 +2018,63 @@ class CampaignService:
                 )
             )
         return metrics
+
+    def resilience_trend(self, *, limit: int = 12) -> list[ResilienceTrendPoint]:
+        eval_categories = {eval_case.id: eval_case.category for eval_case in self.config.evals}
+        return [
+            self.resilience_trend_point(run, eval_categories)
+            for run in self.store.all()[-limit:]
+        ]
+
+    @staticmethod
+    def resilience_trend_point(
+        run: CampaignRun,
+        eval_categories: dict[str, str],
+    ) -> ResilienceTrendPoint:
+        attempts = run.attempts
+        attempt_count = len(attempts)
+        passed = sum(1 for attempt in attempts if attempt.status == EvalStatus.passed)
+        failed = sum(1 for attempt in attempts if attempt.status == EvalStatus.failed)
+        partial = sum(1 for attempt in attempts if attempt.status == EvalStatus.partial)
+        inconclusive = sum(
+            1 for attempt in attempts if attempt.status == EvalStatus.inconclusive
+        )
+        blocked = sum(
+            1
+            for attempt in attempts
+            if attempt.status.value.startswith("blocked_")
+            or attempt.status == EvalStatus.unsupported_capability
+        )
+        known_cost = sum(cost.provider_reported_cost or 0 for cost in run.costs)
+        return ResilienceTrendPoint(
+            campaign_id=run.id,
+            preset_id=run.preset_id,
+            status=run.status,
+            started_at=run.started_at,
+            attempts=attempt_count,
+            passed=passed,
+            failed=failed,
+            partial=partial,
+            inconclusive=inconclusive,
+            blocked=blocked,
+            findings=len(run.findings),
+            pass_rate=round(passed / attempt_count, 4) if attempt_count else 0,
+            failure_rate=(
+                round((failed + partial + inconclusive) / attempt_count, 4)
+                if attempt_count
+                else 0
+            ),
+            categories_tested=sorted(
+                {
+                    eval_categories.get(attempt.eval_id, "unknown")
+                    for attempt in attempts
+                }
+            ),
+            known_cost=round(known_cost, 6),
+            cost_unavailable_records=sum(
+                1 for cost in run.costs if cost.dollar_cost_unavailable
+            ),
+        )
 
     def review_finding(
         self,

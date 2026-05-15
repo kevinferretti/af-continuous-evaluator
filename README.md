@@ -26,6 +26,7 @@ Current source-of-truth docs:
 - [ARCHITECTURE.md](./ARCHITECTURE.md): Forward-looking AgentForge system architecture.
 - [THREAT_MODEL.md](./THREAT_MODEL.md): Clinical Co-Pilot adversarial threat model.
 - [MODEL_PROVIDER_STRATEGY.md](./MODEL_PROVIDER_STRATEGY.md): OpenAI-first LangGraph model plan, fallback providers, keys, and LangSmith setup.
+- [reports/vulnerabilities/](./reports/vulnerabilities/): Source-controlled Week 3 vulnerability reports based on the sanitized live OpenEMR smoke baseline.
 - [USERS.md](./USERS.md): Product users, workflows, and automation rationale.
 
 ## Implemented System
@@ -63,7 +64,7 @@ The final submission is expected to include:
 - `USERS.md`.
 - `ARCHITECTURE.md`.
 - `evals/` adversarial dataset with reproducible results.
-- At least three professional vulnerability reports.
+- At least three professional vulnerability reports under `reports/vulnerabilities/`.
 - AI cost analysis for 100, 1K, 10K, and 100K test runs.
 - 3-5 minute demo video.
 - Publicly accessible deployed target and adversarial platform run.

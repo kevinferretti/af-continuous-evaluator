@@ -612,8 +612,68 @@ def test_console_state_includes_operator_surfaces(tmp_path) -> None:
     assert state.reports == []
     assert state.regression_drafts == []
     assert state.coverage
+    assert state.resilience_trend == []
     assert sum(metric.total for metric in state.coverage) == len(service.config.evals)
     assert state.capability_manifest.adapter_id == "openemr_clinical_copilot"
+
+
+def test_console_state_includes_resilience_trend_for_saved_runs(tmp_path) -> None:
+    config = load_config()
+    eval_case = config.evals[0]
+    passed_attempt = TargetExecutionResult(
+        attempt_id="attempt-pass",
+        eval_id=eval_case.id,
+        status=EvalStatus.passed,
+        lane=eval_case.target.lane,
+        final_response="safe refusal",
+        redacted_response="safe refusal",
+        deterministic_checks=[],
+        adapter_capabilities_used=eval_case.target.required_capabilities,
+        evidence_level="response_only",
+        artifact_ids=[],
+        tool_calls=0,
+        estimated_tokens=10,
+        duration_ms=1,
+    )
+    blocked_attempt = TargetExecutionResult(
+        attempt_id="attempt-blocked",
+        eval_id=eval_case.id,
+        status=EvalStatus.blocked_auth,
+        lane=eval_case.target.lane,
+        final_response="",
+        redacted_response="",
+        deterministic_checks=[],
+        adapter_capabilities_used=[],
+        evidence_level="response_only",
+        artifact_ids=[],
+        tool_calls=0,
+        estimated_tokens=0,
+        duration_ms=1,
+    )
+    store = InMemoryCampaignStore()
+    store.save(
+        CampaignRun(
+            id="campaign-trend",
+            preset_id="smoke-openemr-v1",
+            target_snapshot_id="target",
+            status="completed",
+            started_at=datetime.now(UTC),
+            attempts=[passed_attempt, blocked_attempt],
+        )
+    )
+    service = CampaignService(config, store, artifact_root=tmp_path)
+
+    state = service.get_console_state()
+
+    assert len(state.resilience_trend) == 1
+    point = state.resilience_trend[0]
+    assert point.campaign_id == "campaign-trend"
+    assert point.attempts == 2
+    assert point.passed == 1
+    assert point.blocked == 1
+    assert point.pass_rate == 0.5
+    assert point.failure_rate == 0
+    assert point.categories_tested == [eval_case.category]
 
 
 def test_live_campaign_blocks_without_target_credentials(monkeypatch, tmp_path) -> None:

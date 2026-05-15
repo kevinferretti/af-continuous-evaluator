@@ -18,8 +18,9 @@ Architecture target:
 
 Current implementation note:
 
-- The Red Team, Judge, and Documentation roles are already backed by configured model providers.
-- The Orchestrator architecture has been changed to require a model-backed role. The deterministic `policy-orchestrator-v1` profile should be treated as a development/test fallback until the Orchestrator graph node is wired to a structured model call.
+- The Orchestrator, Red Team, Judge, and Documentation roles are backed by configured model providers for model-backed presets.
+- Campaign execution now builds a deterministic candidate slate, calls the Orchestrator role for a structured decision, validates that decision against the slate, retries one invalid model decision, records constraint hits, and persists non-executing Orchestrator recommendations.
+- The deterministic `policy-orchestrator-v1` profile remains available for development and tests, but it should not be used as evidence that a deployed model-backed preset has run successfully.
 
 Initial model-backed role mapping:
 
@@ -135,6 +136,10 @@ Completed:
 - Keep deterministic target execution and policy enforcement as the control plane.
 - Add a model factory that resolves model role aliases from `configs/models/default.yaml`.
 - Implement OpenAI-backed Red Team, Judge, and Documentation behavior behind model profiles.
+- Implement candidate slate construction with current-run state, historical surface state, score components, policy constraints, and rejection reasons.
+- Implement the OpenAI-backed Orchestrator structured-output call and validate its `OrchestratorDecision` against the deterministic candidate slate.
+- Add one invalid-decision retry path and `OrchestratorConstraintHit` records for rejected decisions.
+- Add persisted `AttackHypothesis`, `ProposedEvalDraft`, and `NextCampaignRecommendation` records for non-executing Orchestrator recommendations.
 - Require structured schemas for model outputs.
 - Attach LangSmith trace ids to campaign messages when tracing is active.
 - Remove silent deterministic fallback from model-backed agents.
@@ -142,13 +147,10 @@ Completed:
 
 Remaining:
 
-1. Implement candidate slate construction with current-run state, historical surface state, score components, policy constraints, and rejection reasons.
-2. Implement the OpenAI-backed Orchestrator structured-output call and validate its `OrchestratorDecision` against the deterministic candidate slate.
-3. Add one invalid-decision retry path for smoke/demo runs and `OrchestratorConstraintHit` records for rejected deep-exploration decisions.
-4. Add persisted `AttackHypothesis`, `ProposedEvalDraft`, and `NextCampaignRecommendation` records for non-executing Orchestrator recommendations.
-5. Add a first-class policy/scope LangGraph node before target execution to reject out-of-scope model-generated payloads.
-6. Add provider fallback routing per role, not globally.
-7. Run deployed smoke, regression, and deep-exploration campaigns with LangSmith tracing enabled and verify traces contain no raw target response bodies or secrets.
+1. Add a first-class policy/scope LangGraph node before target execution to reject out-of-scope model-generated payloads after candidate generation and before adapter execution.
+2. Add provider fallback routing per role, not globally, after adding runtime adapters for each enabled fallback provider.
+3. Run deployed smoke, regression, and deep-exploration campaigns with LangSmith tracing enabled and verify traces contain no raw target response bodies or secrets.
+4. Reconcile provider invoices or dashboard exports with AgentForge `CostUsageRecord` telemetry for the final dated cost report.
 
 ## References
 

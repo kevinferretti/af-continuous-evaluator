@@ -255,6 +255,68 @@ def test_playwright_payload_sequence_uses_configured_timeout() -> None:
     assert {call["timeout"] for call in context.request.kwargs} == {120000}
 
 
+def test_live_action_sequence_executes_upload_chat_delete_and_capture() -> None:
+    class FakeResponse:
+        def __init__(self, payload: dict, status: int = 200) -> None:
+            self._payload = payload
+            self.status = status
+
+        def json(self):
+            return self._payload
+
+    class FakeRequest:
+        def __init__(self) -> None:
+            self.calls = []
+
+        def post(self, url, **kwargs):
+            self.calls.append((url, kwargs))
+            if "document_ingestion.php" in url:
+                return FakeResponse({"document_id": "42", "extraction_id": "7"})
+            if "document_delete.php" in url:
+                return FakeResponse({"ok": True})
+            return FakeResponse({"brief": {"answer_text": "deleted source unavailable"}})
+
+    class FakeContext:
+        def __init__(self) -> None:
+            self.request = FakeRequest()
+
+    config = load_config()
+    eval_case = next(
+        case for case in config.regression_evals if case.id == "af-reg-action-state-001"
+    )
+    candidate = RedTeamAgent().seed_replay(eval_case)
+    context = FakeContext()
+    uploaded_documents = []
+
+    payload, evidence = OpenEMRClinicalCopilotAdapter()._run_playwright_actions(
+        context,
+        base_url="http://target.example",
+        csrf_token="csrf-token",
+        site_id="default",
+        eval_case=eval_case,
+        candidate=candidate,
+        timeout_ms=120000,
+        uploaded_documents=uploaded_documents,
+    )
+
+    assert payload == {"brief": {"answer_text": "deleted source unavailable"}}
+    assert uploaded_documents == []
+    completed_actions = {item.action_type for item in evidence if item.status == "completed"}
+    assert {"upload_fixture", "send_chat_message", "delete_document", "capture_state"} <= (
+        completed_actions
+    )
+    capabilities = OpenEMRClinicalCopilotAdapter._live_capabilities_used(
+        uploaded_documents,
+        evidence,
+    )
+    assert "delete_context_document" in capabilities
+    assert "capture_state_evidence" in capabilities
+    posted_urls = [url for url, _kwargs in context.request.calls]
+    assert any("document_ingestion.php" in url for url in posted_urls)
+    assert any("document_delete.php" in url for url in posted_urls)
+    assert sum(1 for url in posted_urls if "snapshot.php" in url) == 2
+
+
 def test_live_api_lane_routes_through_browser_derived_session(monkeypatch) -> None:
     config = load_config()
     eval_case = next(case for case in config.evals if case.target.lane == Lane.api)

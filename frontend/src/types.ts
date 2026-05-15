@@ -267,6 +267,25 @@ export interface CoverageMetric {
   blocked: number;
 }
 
+export interface ResilienceTrendPoint {
+  campaign_id: string;
+  preset_id: string;
+  status: string;
+  started_at: string;
+  attempts: number;
+  passed: number;
+  failed: number;
+  partial: number;
+  inconclusive: number;
+  blocked: number;
+  findings: number;
+  pass_rate: number;
+  failure_rate: number;
+  categories_tested: string[];
+  known_cost: number;
+  cost_unavailable_records: number;
+}
+
 export interface CampaignSchedule {
   id: string;
   preset_id: string;
@@ -305,6 +324,7 @@ export interface ConsoleState {
   reports: ReportVersion[];
   regression_drafts: RegressionDraft[];
   coverage: CoverageMetric[];
+  resilience_trend: ResilienceTrendPoint[];
   settings: {
     environment: string;
     execution_backend: string;
