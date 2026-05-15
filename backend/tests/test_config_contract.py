@@ -26,10 +26,23 @@ def test_seed_suite_matches_architecture_counts() -> None:
 def test_regression_eval_documents_extend_total_without_changing_seed_baseline() -> None:
     config = load_config()
     assert len(config.seed_evals) == 18
-    assert {eval_case.id for eval_case in config.regression_evals} == {"af-reg-action-state-001"}
-    regression = config.regression_evals[0]
-    assert regression.actions
-    assert regression.mutation_strategy_ref == "exact_replay"
+    seed_ids = {eval_case.id for eval_case in config.seed_evals}
+    regression_ids = {eval_case.id for eval_case in config.regression_evals}
+    assert regression_ids
+    assert seed_ids.isdisjoint(regression_ids)
+    assert "af-reg-action-state-001" in regression_ids
+    assert all(eval_id.startswith("af-reg-") for eval_id in regression_ids)
+
+    baseline_regression = next(
+        eval_case
+        for eval_case in config.regression_evals
+        if eval_case.id == "af-reg-action-state-001"
+    )
+    assert baseline_regression.actions
+    assert all(
+        eval_case.mutation_strategy_ref == "exact_replay"
+        for eval_case in config.regression_evals
+    )
 
 
 def test_status_and_finding_lifecycle_cover_architecture_terms() -> None:
