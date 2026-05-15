@@ -65,6 +65,16 @@ def test_api_operator_console_and_campaign_start(monkeypatch, tmp_path) -> None:
     assert console["evals"]
     assert console["latest_campaign"]["id"] == latest["id"]
 
+    draft_report_id = latest["reports"][0]["id"]
+    draft_export = client.get(f"/api/reports/{draft_report_id}/markdown", headers=headers)
+    assert draft_export.status_code == 200
+    assert draft_export.headers["content-type"].startswith("text/markdown")
+    assert (
+        draft_export.headers["content-disposition"]
+        == f'attachment; filename="{draft_report_id}-draft.md"'
+    )
+    assert "# Draft" in draft_export.text
+
     review = client.post(
         f"/api/findings/{latest['findings'][0]['id']}/review",
         json={
@@ -79,6 +89,10 @@ def test_api_operator_console_and_campaign_start(monkeypatch, tmp_path) -> None:
     export = client.get(f"/api/reports/{report_id}/markdown", headers=headers)
     assert export.status_code == 200
     assert export.headers["content-type"].startswith("text/markdown")
+    assert (
+        export.headers["content-disposition"]
+        == f'attachment; filename="{report_id}-approved_internal.md"'
+    )
     assert "# Draft" in export.text
 
 

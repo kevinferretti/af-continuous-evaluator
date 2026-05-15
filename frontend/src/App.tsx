@@ -1496,13 +1496,24 @@ function ReportsScreen({
   token: string;
   onError: (message: string | null) => void;
 }) {
-  async function downloadReport(reportId: string) {
+  function reportDownloadName(report: ReportVersion) {
+    return `${report.id}-${report.review_state}.md`;
+  }
+
+  function reportExportTitle(report: ReportVersion) {
+    return report.review_state === "approved_internal"
+      ? "Export approved report markdown"
+      : "Export report markdown";
+  }
+
+  async function downloadReport(report: ReportVersion) {
     try {
-      const markdown = await exportReportMarkdown(reportId, token);
+      onError(null);
+      const markdown = await exportReportMarkdown(report.id, token);
       const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown" }));
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${reportId}.md`;
+      anchor.download = reportDownloadName(report);
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -1527,9 +1538,8 @@ function ReportsScreen({
             <span className="review-state">{report.review_state.replace(/_/g, " ")}</span>
             <button
               type="button"
-              title="Export approved report markdown"
-              disabled={report.review_state !== "approved_internal"}
-              onClick={() => downloadReport(report.id)}
+              title={reportExportTitle(report)}
+              onClick={() => downloadReport(report)}
             >
               <FileDown aria-hidden="true" />
               <span>Export</span>
