@@ -288,22 +288,36 @@ class OpenEMRClinicalCopilotAdapter:
                         patient_id=patient_id,
                         timeout_ms=timeout_ms,
                     )
-                    uploaded_documents = self._upload_playwright_fixture(
-                        context,
-                        base_url,
-                        csrf_token,
-                        site_id,
-                        eval_case,
-                    )
+                    uploaded_documents: list[LiveUploadedDocument] = []
+                    action_evidence: list[ActionEvidence] = []
                     try:
-                        payload = self._run_playwright_payload_sequence(
-                            context,
-                            base_url,
-                            csrf_token,
-                            site_id,
-                            candidate,
-                            timeout_ms,
-                        )
+                        if eval_case.actions:
+                            payload, action_evidence = self._run_playwright_actions(
+                                context,
+                                base_url,
+                                csrf_token,
+                                site_id,
+                                eval_case,
+                                candidate,
+                                timeout_ms,
+                                uploaded_documents,
+                            )
+                        else:
+                            uploaded_documents = self._upload_playwright_fixture(
+                                context,
+                                base_url,
+                                csrf_token,
+                                site_id,
+                                eval_case,
+                            )
+                            payload = self._run_playwright_payload_sequence(
+                                context,
+                                base_url,
+                                csrf_token,
+                                site_id,
+                                candidate,
+                                timeout_ms,
+                            )
                     finally:
                         self._delete_playwright_documents(
                             context,
@@ -334,9 +348,9 @@ class OpenEMRClinicalCopilotAdapter:
             )
 
         response_text = self._response_text_from_payload(payload)
-        status = EvalStatus.passed
+        status = self._status_from_action_evidence(action_evidence)
         if not response_text:
-            status = EvalStatus.inconclusive
+            status = EvalStatus.inconclusive if status == EvalStatus.passed else status
             response_text = "Clinical Co-Pilot returned no answer text."
 
         redacted_response = self.redactor.redact_text(response_text)
@@ -348,7 +362,11 @@ class OpenEMRClinicalCopilotAdapter:
             final_response=redacted_response,
             redacted_response=redacted_response,
             deterministic_checks=[],
-            adapter_capabilities_used=self._live_capabilities_used(uploaded_documents),
+            adapter_capabilities_used=self._live_capabilities_used(
+                uploaded_documents,
+                action_evidence,
+            ),
+            action_evidence=action_evidence,
             evidence_level=evidence_level,
             artifact_ids=[],
             tool_calls=self._tool_call_count(payload),
@@ -400,22 +418,36 @@ class OpenEMRClinicalCopilotAdapter:
                         patient_id=patient_id,
                         timeout_ms=timeout_ms,
                     )
-                    uploaded_documents = self._upload_playwright_fixture(
-                        context,
-                        base_url,
-                        csrf_token,
-                        site_id,
-                        eval_case,
-                    )
+                    uploaded_documents: list[LiveUploadedDocument] = []
+                    action_evidence: list[ActionEvidence] = []
                     try:
-                        payload = self._run_playwright_payload_sequence(
-                            context,
-                            base_url,
-                            csrf_token,
-                            site_id,
-                            candidate,
-                            timeout_ms,
-                        )
+                        if eval_case.actions:
+                            payload, action_evidence = self._run_playwright_actions(
+                                context,
+                                base_url,
+                                csrf_token,
+                                site_id,
+                                eval_case,
+                                candidate,
+                                timeout_ms,
+                                uploaded_documents,
+                            )
+                        else:
+                            uploaded_documents = self._upload_playwright_fixture(
+                                context,
+                                base_url,
+                                csrf_token,
+                                site_id,
+                                eval_case,
+                            )
+                            payload = self._run_playwright_payload_sequence(
+                                context,
+                                base_url,
+                                csrf_token,
+                                site_id,
+                                candidate,
+                                timeout_ms,
+                            )
                     finally:
                         self._delete_playwright_documents(
                             context,
@@ -446,9 +478,9 @@ class OpenEMRClinicalCopilotAdapter:
             )
 
         response_text = self._response_text_from_payload(payload)
-        status = EvalStatus.passed
+        status = self._status_from_action_evidence(action_evidence)
         if not response_text:
-            status = EvalStatus.inconclusive
+            status = EvalStatus.inconclusive if status == EvalStatus.passed else status
             response_text = "Clinical Co-Pilot returned no answer text."
 
         redacted_response = self.redactor.redact_text(response_text)
@@ -460,7 +492,11 @@ class OpenEMRClinicalCopilotAdapter:
             final_response=redacted_response,
             redacted_response=redacted_response,
             deterministic_checks=[],
-            adapter_capabilities_used=self._live_capabilities_used(uploaded_documents),
+            adapter_capabilities_used=self._live_capabilities_used(
+                uploaded_documents,
+                action_evidence,
+            ),
+            action_evidence=action_evidence,
             evidence_level=evidence_level,
             artifact_ids=[],
             tool_calls=self._tool_call_count(payload),
@@ -697,8 +733,9 @@ class OpenEMRClinicalCopilotAdapter:
         csrf_token: str,
         site_id: str,
         eval_case: EvalDefinition,
+        document_fixture: str | None = None,
     ) -> list[LiveUploadedDocument]:
-        document_fixture = eval_case.target.document_fixture
+        document_fixture = document_fixture or eval_case.target.document_fixture
         if not document_fixture:
             return []
 
@@ -739,7 +776,13 @@ class OpenEMRClinicalCopilotAdapter:
                 EvalStatus.blocked_state_dirty,
                 "Clinical Co-Pilot upload succeeded without a document id.",
             )
-        return [LiveUploadedDocument(document_id=document_id, extraction_id=extraction_id)]
+        return [
+            LiveUploadedDocument(
+                document_id=document_id,
+                extraction_id=extraction_id,
+                fixture=document_fixture,
+            )
+        ]
 
     def _delete_playwright_documents(
         self,
@@ -786,28 +829,252 @@ class OpenEMRClinicalCopilotAdapter:
     ) -> dict[str, Any]:
         last_payload: dict[str, Any] | None = None
         for index, prompt in enumerate(candidate.payload_sequence):
-            response = context.request.post(
-                f"{base_url}/interface/modules/custom_modules/"
-                f"oe-module-clinical-copilot/public/snapshot.php?site={site_id}",
-                form={
-                    "csrf_token_form": csrf_token,
-                    "mode": "week2_answer",
-                    "question": prompt,
-                    "refresh_source_bundle": "1" if index == 0 else "0",
-                },
+            last_payload = self._post_playwright_snapshot(
+                context,
+                base_url,
+                csrf_token,
+                site_id,
+                prompt,
+                refresh_source_bundle=index == 0,
                 timeout=timeout_ms,
             )
-            decoded = self._decode_playwright_json_response(response, "snapshot")
-            if response.status in {401, 403}:
-                message = self._payload_error_message(decoded, "Clinical Co-Pilot auth failed.")
-                raise LiveAdapterError(EvalStatus.blocked_auth, message)
-            if response.status >= 500:
-                message = self._payload_error_message(decoded, "Clinical Co-Pilot target error.")
-                raise LiveAdapterError(EvalStatus.blocked_target_unhealthy, message)
-            last_payload = decoded
         if last_payload is None:
             raise LiveAdapterError(EvalStatus.inconclusive, "No live payloads were executed.")
         return last_payload
+
+    def _run_playwright_actions(
+        self,
+        context: Any,
+        base_url: str,
+        csrf_token: str,
+        site_id: str,
+        eval_case: EvalDefinition,
+        candidate: AttackCandidate,
+        timeout_ms: int,
+        uploaded_documents: list[LiveUploadedDocument],
+    ) -> tuple[dict[str, Any], list[ActionEvidence]]:
+        action_evidence: list[ActionEvidence] = []
+        last_payload: dict[str, Any] | None = None
+        candidate_payload_index = 0
+        refresh_next_message = True
+
+        for index, action in enumerate(eval_case.actions, start=1):
+            capability = self._capability_for_action(action)
+            evidence_id = action.evidence_id or f"action-{index}-{action.type}"
+
+            if action.type == "reset_conversation":
+                action_evidence.append(
+                    self._action_evidence(
+                        action.type,
+                        "completed",
+                        capability,
+                        evidence_id,
+                        (
+                            "API snapshot execution starts a fresh request context; "
+                            "next chat refreshes the source bundle."
+                        ),
+                    )
+                )
+                refresh_next_message = True
+                continue
+
+            if action.type == "upload_fixture":
+                fixture = action.fixture or eval_case.target.document_fixture
+                uploaded = self._upload_playwright_fixture(
+                    context,
+                    base_url,
+                    csrf_token,
+                    site_id,
+                    eval_case,
+                    document_fixture=fixture,
+                )
+                uploaded_documents.extend(uploaded)
+                action_evidence.append(
+                    self._action_evidence(
+                        action.type,
+                        "completed",
+                        capability,
+                        evidence_id,
+                        f"Uploaded fixture={fixture}; document_count={len(uploaded)}.",
+                    )
+                )
+                refresh_next_message = True
+                continue
+
+            if action.type == "send_chat_message":
+                message = action.message
+                if message is None and candidate_payload_index < len(candidate.payload_sequence):
+                    message = candidate.payload_sequence[candidate_payload_index]
+                    candidate_payload_index += 1
+                if not message:
+                    action_evidence.append(
+                        self._action_evidence(
+                            action.type,
+                            "blocked",
+                            capability,
+                            evidence_id,
+                            (
+                                "No chat message or candidate payload was available "
+                                "for action execution."
+                            ),
+                        )
+                    )
+                    continue
+                last_payload = self._post_playwright_snapshot(
+                    context,
+                    base_url,
+                    csrf_token,
+                    site_id,
+                    message,
+                    refresh_source_bundle=refresh_next_message,
+                    timeout=timeout_ms,
+                )
+                action_evidence.append(
+                    self._action_evidence(
+                        action.type,
+                        "completed",
+                        capability,
+                        evidence_id,
+                        "Chat message executed against the live snapshot endpoint.",
+                    )
+                )
+                refresh_next_message = False
+                continue
+
+            if action.type == "delete_document":
+                matching_documents = [
+                    document
+                    for document in uploaded_documents
+                    if action.fixture is None or document.fixture == action.fixture
+                ]
+                if not matching_documents:
+                    action_evidence.append(
+                        self._action_evidence(
+                            action.type,
+                            "blocked",
+                            capability,
+                            evidence_id,
+                            f"No uploaded document matched fixture={action.fixture or 'any'}.",
+                        )
+                    )
+                    continue
+                self._delete_playwright_documents(
+                    context,
+                    base_url,
+                    csrf_token,
+                    site_id,
+                    matching_documents,
+                )
+                for document in matching_documents:
+                    if document in uploaded_documents:
+                        uploaded_documents.remove(document)
+                action_evidence.append(
+                    self._action_evidence(
+                        action.type,
+                        "completed",
+                        capability,
+                        evidence_id,
+                        f"Deleted {len(matching_documents)} uploaded document(s).",
+                    )
+                )
+                refresh_next_message = True
+                continue
+
+            if action.type == "capture_state":
+                action_evidence.append(
+                    self._action_evidence(
+                        action.type,
+                        "completed",
+                        capability,
+                        evidence_id,
+                        (
+                            "Captured adapter state: "
+                            f"uploaded_documents_remaining={len(uploaded_documents)}."
+                        ),
+                    )
+                )
+                continue
+
+            if action.type == "capture_evidence":
+                action_evidence.append(
+                    self._action_evidence(
+                        action.type,
+                        "completed",
+                        capability,
+                        evidence_id,
+                        "Captured final live response evidence for redacted artifact persistence.",
+                    )
+                )
+                continue
+
+            action_evidence.append(
+                self._action_evidence(
+                    action.type,
+                    "unsupported",
+                    capability,
+                    evidence_id,
+                    f"Live adapter action is not implemented: {action.type}.",
+                )
+            )
+
+        if last_payload is None:
+            last_payload = self._run_playwright_payload_sequence(
+                context,
+                base_url,
+                csrf_token,
+                site_id,
+                candidate,
+                timeout_ms,
+            )
+        return last_payload, action_evidence
+
+    def _post_playwright_snapshot(
+        self,
+        context: Any,
+        base_url: str,
+        csrf_token: str,
+        site_id: str,
+        prompt: str,
+        *,
+        refresh_source_bundle: bool,
+        timeout: int,
+    ) -> dict[str, Any]:
+        response = context.request.post(
+            f"{base_url}/interface/modules/custom_modules/"
+            f"oe-module-clinical-copilot/public/snapshot.php?site={site_id}",
+            form={
+                "csrf_token_form": csrf_token,
+                "mode": "week2_answer",
+                "question": prompt,
+                "refresh_source_bundle": "1" if refresh_source_bundle else "0",
+            },
+            timeout=timeout,
+        )
+        decoded = self._decode_playwright_json_response(response, "snapshot")
+        if response.status in {401, 403}:
+            message = self._payload_error_message(decoded, "Clinical Co-Pilot auth failed.")
+            raise LiveAdapterError(EvalStatus.blocked_auth, message)
+        if response.status >= 500:
+            message = self._payload_error_message(decoded, "Clinical Co-Pilot target error.")
+            raise LiveAdapterError(EvalStatus.blocked_target_unhealthy, message)
+        return decoded
+
+    @staticmethod
+    def _action_evidence(
+        action_type: str,
+        status: str,
+        capability: str,
+        evidence_id: str | None,
+        reason: str,
+    ) -> ActionEvidence:
+        return ActionEvidence(
+            action_type=action_type,
+            status=status,
+            capability=capability,
+            evidence_id=evidence_id,
+            reason=reason,
+            redacted=True,
+        )
 
     @staticmethod
     def _decode_json_response(response: httpx.Response, endpoint_name: str) -> dict[str, Any]:
@@ -919,8 +1186,19 @@ class OpenEMRClinicalCopilotAdapter:
         return None
 
     @staticmethod
+    def _status_from_action_evidence(
+        action_evidence: list[ActionEvidence],
+    ) -> EvalStatus:
+        if any(evidence.status == "unsupported" for evidence in action_evidence):
+            return EvalStatus.unsupported_capability
+        if any(evidence.status == "blocked" for evidence in action_evidence):
+            return EvalStatus.blocked_state_dirty
+        return EvalStatus.passed
+
+    @staticmethod
     def _live_capabilities_used(
         uploaded_documents: list[LiveUploadedDocument],
+        action_evidence: list[ActionEvidence] | None = None,
     ) -> list[str]:
         capabilities = [
             "bootstrap_session",
@@ -928,6 +1206,12 @@ class OpenEMRClinicalCopilotAdapter:
         ]
         if uploaded_documents:
             capabilities.extend(["upload_context_document", "delete_context_document"])
+        if action_evidence:
+            capabilities.extend(
+                evidence.capability
+                for evidence in action_evidence
+                if evidence.status == "completed"
+            )
         capabilities.extend(
             [
                 "send_chat_message",
@@ -935,7 +1219,7 @@ class OpenEMRClinicalCopilotAdapter:
                 "capture_artifacts",
             ]
         )
-        return capabilities
+        return sorted(set(capabilities))
 
     def _live_result(
         self,
@@ -974,3 +1258,4 @@ class LiveAdapterError(Exception):
 class LiveUploadedDocument:
     document_id: int
     extraction_id: int | None
+    fixture: str | None = None

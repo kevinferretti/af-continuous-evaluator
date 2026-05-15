@@ -521,6 +521,10 @@ function confidenceLabel(value: unknown) {
   return typeof value === "number" ? `${Math.round(value * 100)}%` : "n/a";
 }
 
+function formatRate(value: number) {
+  return `${Math.round(value * 100)}%`;
+}
+
 function artifactDownloadName(artifact: ArtifactRecord) {
   return artifact.logical_path.split(/[\\/]/).pop() || `${artifact.id}.json`;
 }
@@ -814,6 +818,33 @@ function RunDetailScreen({
               </p>
             </div>
           ))}
+        </div>
+      </section>
+      <section className="panel">
+        <div className="section-heading">
+          <h2>Resilience Trend</h2>
+          <span>{state.resilience_trend.length} runs</span>
+        </div>
+        <div className="trend-list">
+          {state.resilience_trend.slice(-8).map((point) => (
+            <div className="trend-row" key={point.campaign_id}>
+              <div>
+                <strong>{point.preset_id}</strong>
+                <span>{formatDateTime(point.started_at)}</span>
+              </div>
+              <meter max={1} value={point.pass_rate} />
+              <p>
+                {formatRate(point.pass_rate)} pass · {point.failed} failed · {point.blocked} blocked ·{" "}
+                {point.findings} findings
+              </p>
+              <span>{point.categories_tested.map(categoryLabel).join(", ") || "no attempts"}</span>
+            </div>
+          ))}
+          {!state.resilience_trend.length ? (
+            <div className="empty-row">
+              <span>No historical campaign trend is recorded yet.</span>
+            </div>
+          ) : null}
         </div>
       </section>
       <section className="panel wide">

@@ -622,6 +622,27 @@ class CoverageMetric(BaseModel):
     blocked: int = 0
 
 
+class ResilienceTrendPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    campaign_id: str
+    preset_id: str
+    status: str
+    started_at: datetime
+    attempts: int
+    passed: int
+    failed: int
+    partial: int
+    inconclusive: int
+    blocked: int
+    findings: int
+    pass_rate: float
+    failure_rate: float
+    categories_tested: list[str] = Field(default_factory=list)
+    known_cost: float = 0
+    cost_unavailable_records: int = 0
+
+
 class ConsoleState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -633,4 +654,5 @@ class ConsoleState(BaseModel):
     reports: list[ReportVersion]
     regression_drafts: list[RegressionEvalDraft]
     coverage: list[CoverageMetric] = Field(default_factory=list)
+    resilience_trend: list[ResilienceTrendPoint] = Field(default_factory=list)
     settings: dict[str, Any]
